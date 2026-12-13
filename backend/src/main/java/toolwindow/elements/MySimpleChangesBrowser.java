@@ -210,7 +210,13 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
                      * directory's first file. Resolve the node under the click point instead.
                      */
                     Change clickedChange = getClickedChange(e);
-                    if (clickedChange != null) {
+                    if (clickedChange != null && settings.GitScopeSettings.getInstance().isClickOpensDiff()) {
+                        showDiff();
+                        VirtualFile diffFile = clickedChange.getVirtualFile();
+                        if (diffFile != null) {
+                            myProject.getService(service.ChangeNavigationService.class).setLastNavigatedFile(diffFile.getPath());
+                        }
+                    } else if (clickedChange != null) {
                         VirtualFile file = clickedChange.getVirtualFile();
                         if (file != null && isPreviewTabEnabled(myProject)) {
                             openInPreviewTab(myProject, file);
@@ -366,11 +372,48 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         return "";
     }
 
+    /** Opens the file in a regular (permanent) tab; PDF, DOCX and friends go to their associated application. */
+    private void openFile(VirtualFile file) {
+        /*
+         * PDF, DOCX and friends have no FileEditorProvider, so openFile() returns an empty
+         * composite and the open appears to do nothing (issue #106). Hand these to
+         * the frontend, which launches them the way Project View does. Only here, not in
+         * FileOpener: single-click preview and prev/next change navigation traverse files
+         * too, and must not spawn external applications while doing so.
+         */
+        if (file.getFileType() instanceof INativeFileType) {
+            myProject.getService(rpc.UtilCommandService.class)
+                    .openInAssociatedApplication(file.getPath(), file.getName());
+            LOG.debug("Routed to associated application: " + file.getName());
+            return;
+        }
+        openAndScrollToChanges(myProject, file, -1, false);
+        LOG.debug("Opened in permanent tab: " + file.getName());
+    }
+
+    /** Opens the selected file in a regular tab, whatever the click behavior is. */
+    public void openSelectedFile() {
+        Change change = getSelectedLeafChange();
+        VirtualFile file = change == null ? null : change.getVirtualFile();
+        if (file != null) openFile(file);
+    }
+
+    private @Nullable Change getSelectedLeafChange() {
+        javax.swing.tree.TreePath path = getViewer().getSelectionPath();
+        if (path != null && path.getLastPathComponent() instanceof com.intellij.openapi.vcs.changes.ui.ChangesBrowserNode<?> cbn
+                && cbn.getUserObject() instanceof Change c) {
+            return c;
+        }
+        return null;
+    }
+
     @Override
     protected void onDoubleClick() {
         JTree tree = getViewer();
         javax.swing.tree.TreePath path = tree.getSelectionPath();
         if (path == null) return;
+        /* The click already opened the diff; a double-click must not also open the file. */
+        if (settings.GitScopeSettings.getInstance().isClickOpensDiff() && getSelectedLeafChange() != null) return;
 
         Object node = path.getLastPathComponent();
         Change change = null;
@@ -382,23 +425,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         if (change != null) {
             // File/change leaf: open in a regular (permanent) tab.
             VirtualFile file = change.getVirtualFile();
-            if (file != null) {
-                /*
-                 * PDF, DOCX and friends have no FileEditorProvider, so openFile() returns an empty
-                 * composite and the double-click appears to do nothing (issue #106). Hand these to
-                 * the frontend, which launches them the way Project View does. Only here, not in
-                 * FileOpener: single-click preview and prev/next change navigation traverse files
-                 * too, and must not spawn external applications while doing so.
-                 */
-                if (file.getFileType() instanceof INativeFileType) {
-                    myProject.getService(rpc.UtilCommandService.class)
-                            .openInAssociatedApplication(file.getPath(), file.getName());
-                    LOG.debug("Double-click: routed to associated application: " + file.getName());
-                    return;
-                }
-                openAndScrollToChanges(myProject, file, -1, false);
-                LOG.debug("Double-click: opened in permanent tab: " + file.getName());
-            }
+            if (file != null) openFile(file);
         } else {
             /*
              * Directory / grouping node: toggle expand/collapse. The platform's double-click

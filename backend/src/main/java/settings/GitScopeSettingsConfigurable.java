@@ -43,6 +43,7 @@ public class GitScopeSettingsConfigurable implements Configurable {
             || settingsComponent.isScopeFileColors() != settings.isScopeFileColors()
             || settingsComponent.isShowUntrackedFiles() != settings.isShowUntrackedFiles()
             || settingsComponent.isShowDeletedFiles() != settings.isShowDeletedFiles()
+            || settingsComponent.isClickOpensDiff() != settings.isClickOpensDiff()
             || settingsComponent.isNavigationSkipsHiddenFiles() != settings.isNavigationSkipsHiddenFiles();
     }
 
@@ -62,6 +63,7 @@ public class GitScopeSettingsConfigurable implements Configurable {
          * flipped via the Git Scope window buttons) and are intentionally not refreshed here. */
         settings.setShowUntrackedFiles(settingsComponent.isShowUntrackedFiles());
         settings.setShowDeletedFiles(settingsComponent.isShowDeletedFiles());
+        settings.setClickOpensDiff(settingsComponent.isClickOpensDiff());
         settings.setNavigationSkipsHiddenFiles(settingsComponent.isNavigationSkipsHiddenFiles());
 
         if (tabColorsChanged) {
@@ -94,6 +96,7 @@ public class GitScopeSettingsConfigurable implements Configurable {
         settingsComponent.setScopeFileColors(settings.isScopeFileColors());
         settingsComponent.setShowUntrackedFiles(settings.isShowUntrackedFiles());
         settingsComponent.setShowDeletedFiles(settings.isShowDeletedFiles());
+        settingsComponent.setClickOpensDiff(settings.isClickOpensDiff());
         settingsComponent.setNavigationSkipsHiddenFiles(settings.isNavigationSkipsHiddenFiles());
     }
 

@@ -27,6 +27,7 @@ class GitScopeSettingsPanel {
     private lateinit var showUntrackedFilesCheckBox: JBCheckBox
     private lateinit var showDeletedFilesCheckBox: JBCheckBox
     private lateinit var navigationSkipsHiddenFilesCheckBox: JBCheckBox
+    private lateinit var clickOpensDiffCheckBox: JBCheckBox
     private lateinit var clearReviewedButton: JButton
     private lateinit var reviewedStatsLabel: JLabel
 
@@ -79,6 +80,13 @@ class GitScopeSettingsPanel {
             row {
                 showDeletedFilesCheckBox = checkBox("Display deleted files")
                     .comment("Initial state of the \"Show Deleted Files\" toggle in the Git Scope window")
+                    .component
+            }
+        }
+        group("File Opening") {
+            row {
+                clickOpensDiffCheckBox = checkBox("Open diff when clicking a file in the Git Scope tree")
+                    .comment("Opening the file itself then needs the \"Open File from Git Scope\" action: assign a shortcut in Settings | Keymap")
                     .component
             }
         }
@@ -147,6 +155,10 @@ class GitScopeSettingsPanel {
     var isShowDeletedFiles: Boolean
         get() = showDeletedFilesCheckBox.isSelected
         set(value) { showDeletedFilesCheckBox.isSelected = value }
+
+    var isClickOpensDiff: Boolean
+        get() = clickOpensDiffCheckBox.isSelected
+        set(value) { clickOpensDiffCheckBox.isSelected = value }
 
     var isNavigationSkipsHiddenFiles: Boolean
         get() = navigationSkipsHiddenFilesCheckBox.isSelected

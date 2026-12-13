@@ -67,6 +67,13 @@ public class GitScopeSettings implements PersistentStateComponent<GitScopeSettin
     /** If true, change navigation skips the reviewed files that "Hide Reviewed Files" removes from the tree. */
     public boolean navigationSkipsHiddenFiles = true;
 
+    /**
+     * If true, a click on a file in the Git Scope tree opens its diff, and opening the file itself
+     * is left to the "Open File from Git Scope" action (bind it in Keymap).
+     * Default: false (click opens the file, Cmd+D opens the diff)
+     */
+    public boolean clickOpensDiff = false;
+
     public static GitScopeSettings getInstance() {
         return ApplicationManager.getApplication().getService(GitScopeSettings.class);
     }
@@ -129,6 +136,14 @@ public class GitScopeSettings implements PersistentStateComponent<GitScopeSettin
 
     public void setShowDeletedFiles(boolean showDeletedFiles) {
         this.showDeletedFiles = showDeletedFiles;
+    }
+
+    public boolean isClickOpensDiff() {
+        return clickOpensDiff;
+    }
+
+    public void setClickOpensDiff(boolean clickOpensDiff) {
+        this.clickOpensDiff = clickOpensDiff;
     }
 
     public boolean isNavigationSkipsHiddenFiles() {
