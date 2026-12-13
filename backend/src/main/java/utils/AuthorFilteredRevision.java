@@ -24,17 +24,17 @@ import java.util.function.Predicate;
  * hides already applied, so diffing it against HEAD or the working tree shows only the kept hunks.
  * The diff, the gutter and change navigation all read the base through this revision.
  *
- * <p>A hunk's authors are the blamed authors of its HEAD lines (commits in base..HEAD only) and it
- * is kept by the same rule as whole files ({@link GitUtil#keepsAuthors}). Pure deletions have no
- * HEAD lines to blame and are always kept. On any failure the plain base content is used.
+ * <p>A hunk's authors are the blamed authors of its HEAD lines (commits in base..HEAD only) plus
+ * the authors whose commits in that range removed its base lines, and it is kept by the same rule as
+ * whole files ({@link GitUtil#keepsAuthors}). On any failure the plain base content is used.
  */
 public final class AuthorFilteredRevision implements ContentRevision {
     private static final Logger LOG = Defs.getLogger(AuthorFilteredRevision.class);
 
-    /** Reads the per-line authors of the file at HEAD (see {@link GitUtil#readLineAuthors}). */
+    /** Reads who wrote and removed the file's lines (see {@link GitUtil#readFileAuthorship}). */
     @FunctionalInterface
     public interface LineAuthors {
-        @NotNull List<String> read() throws VcsException;
+        @NotNull GitUtil.FileAuthorship read() throws VcsException;
     }
 
     private final ContentRevision base;
@@ -96,18 +96,27 @@ public final class AuthorFilteredRevision implements ContentRevision {
     }
 
     /** Base content with the hunks of {@code base -> head} that {@code filter} hides already applied. */
-    static @NotNull String filter(@NotNull String base, @NotNull String head, @NotNull List<String> lineAuthors,
+    static @NotNull String filter(@NotNull String base, @NotNull String head, @NotNull GitUtil.FileAuthorship authorship,
                                   @NotNull AuthorFilter filter) {
         List<Range> ranges = RangesBuilder.INSTANCE.createRanges(head, base);
-        return applyHidden(base, head, ranges, range -> {
-            if (!range.hasLines()) return true;
-            Set<String> authors = new HashSet<>();
-            for (int line = range.getLine1(); line < range.getLine2() && line < lineAuthors.size(); line++) {
-                String author = lineAuthors.get(line);
-                if (author != null) authors.add(author);
-            }
-            return GitUtil.keepsAuthors(authors, filter.emails(), filter.exclude());
-        });
+        String[] baseLines = base.split("\n", -1);
+        return applyHidden(base, head, ranges, range -> GitUtil.keepsAuthors(
+                hunkAuthors(range, baseLines, authorship), filter.emails(), filter.exclude()));
+    }
+
+    /** Authors who wrote the hunk's HEAD lines or removed its base lines. */
+    static @NotNull Set<String> hunkAuthors(@NotNull Range range, @NotNull String[] baseLines,
+                                            @NotNull GitUtil.FileAuthorship authorship) {
+        Set<String> authors = new HashSet<>();
+        List<String> lineAuthors = authorship.lineAuthors();
+        for (int line = range.getLine1(); line < range.getLine2() && line < lineAuthors.size(); line++) {
+            String author = lineAuthors.get(line);
+            if (author != null) authors.add(author);
+        }
+        for (int line = range.getVcsLine1(); line < range.getVcsLine2() && line < baseLines.length; line++) {
+            authors.addAll(authorship.removedBy().getOrDefault(GitUtil.stripCr(baseLines[line]), Set.of()));
+        }
+        return authors;
     }
 
     /**

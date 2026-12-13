@@ -78,8 +78,11 @@ public class GitScopeSettings implements PersistentStateComponent<GitScopeSettin
     public enum AuthorMergeMode {
         /** Merge commits credit nothing; only regular commits count. */
         IGNORE("Ignore merge commits", "--no-merges"),
-        /** A merge credits the files it changed relative to every parent: conflict resolutions and edits made in the merge. */
-        CONFLICT_RESOLUTIONS("Credit conflict resolutions and edits made in the merge", "-c"),
+        /**
+         * A merge credits only its conflict resolutions and edits made in the merge: what its dense
+         * combined diff ({@code --cc}) shows. A file both sides changed but git merged cleanly is not one.
+         */
+        CONFLICT_RESOLUTIONS("Credit conflict resolutions and edits made in the merge", "--cc"),
         /** A merge credits everything it brought into the branch, i.e. its diff against the first parent. */
         FIRST_PARENT("Credit everything the merge brought in (first-parent diff)", "--diff-merges=first-parent");
 
@@ -91,7 +94,7 @@ public class GitScopeSettings implements PersistentStateComponent<GitScopeSettin
             this.gitLogOption = gitLogOption;
         }
 
-        /** The {@code git log} option that makes merge commits list the files this mode credits. */
+        /** The {@code git log} option that makes merge commits show the diff this mode credits. */
         public String gitLogOption() {
             return gitLogOption;
         }

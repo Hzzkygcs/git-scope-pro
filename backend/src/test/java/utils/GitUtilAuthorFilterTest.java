@@ -92,6 +92,25 @@ public class GitUtilAuthorFilterTest {
     }
 
     @Test
+    public void creditsMergesOnlyWithFilesTheirDenseCombinedDiffShows() {
+        /* "git log --merges --cc" output: a merge that merged its files cleanly shows no diff at all,
+         * so only the merge that resolved resolved.txt is credited. */
+        String log = String.join("\n",
+                "\u0001clean@x\u0002Clean", "",
+                "\u0001Resolver@x\u0002Resolver", "",
+                "diff --cc resolved.txt", "index 1,2..3", "--- a/resolved.txt", "+++ b/resolved.txt",
+                "@@@ -1,1 -1,1 +1,1 @@@", "- ours", " -theirs", "++both",
+                // A conflict resolved by keeping each side's lines: nothing differs from both parents.
+                "diff --cc picked.txt", "--- a/picked.txt", "+++ b/picked.txt",
+                "@@@ -1,3 -1,3 +1,3 @@@", "  same", "- old ours", "+ new theirs", " -old theirs", " +new ours", "");
+        GitUtil.AuthorActivity activity = GitUtil.parseAuthorActivity("");
+        GitUtil.addMergeResolutions(activity, log);
+        assertEquals(Set.of("resolver@x"), activity.authorsByPath().get("resolved.txt"));
+        assertEquals(1, activity.authorsByPath().size());
+        assertEquals(List.of("clean@x", "resolver@x"), List.copyOf(activity.names().keySet()));
+    }
+
+    @Test
     public void emptyLogYieldsNoAuthors() {
         assertEquals(0, GitUtil.parseAuthorActivity("").names().size());
     }

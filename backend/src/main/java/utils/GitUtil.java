@@ -167,10 +167,72 @@ public class GitUtil {
                                                     @NotNull GitRevisionNumber base,
                                                     @NotNull GitScopeSettings.AuthorMergeMode mergeMode)
             throws VcsException {
+        boolean resolutionsOnly = mergeMode == GitScopeSettings.AuthorMergeMode.CONFLICT_RESOLUTIONS;
         GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.LOG);
-        handler.addParameters(mergeMode.gitLogOption(), "--no-renames", "-z", "--name-only",
-                              "--format=%x01%ae%x02%an", base.asString() + "..HEAD");
-        return parseAuthorActivity(Git.getInstance().runCommand(handler).getOutputOrThrow());
+        handler.setSilent(true);
+        /* --name-only lists every file a merge changed against all parents, which includes files git
+         * merged cleanly; resolutions are read from the merges' --cc patches below instead. */
+        handler.addParameters(resolutionsOnly ? "--no-merges" : mergeMode.gitLogOption(), "--no-renames", "-z",
+                              "--name-only", "--format=%x01%ae%x02%an", base.asString() + "..HEAD");
+        AuthorActivity activity = parseAuthorActivity(Git.getInstance().runCommand(handler).getOutputOrThrow());
+        if (!resolutionsOnly) return activity;
+
+        GitLineHandler merges = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.LOG);
+        merges.setSilent(true);
+        merges.addParameters("--merges", "--cc", "--no-renames", "--format=%x01%ae%x02%an", base.asString() + "..HEAD");
+        addMergeResolutions(activity, Git.getInstance().runCommand(merges).getOutputOrThrow());
+        return activity;
+    }
+
+    /**
+     * Credits each merge's author with the files where its {@code git log --merges --cc} patch has a
+     * line that differs from every parent ({@link #isMergeOwnLine}). A conflict resolved by keeping
+     * each side's lines as they were leaves those lines to their original authors.
+     */
+    public static void addMergeResolutions(@NotNull AuthorActivity activity, @NotNull String output) {
+        String email = null;
+        String path = null;
+        int width = -1; // Prefix columns of the current hunk (one per parent); -1 outside a hunk.
+        for (String line : output.split("\n")) {
+            int mark = line.indexOf(HEADER_MARK);
+            if (mark >= 0) {
+                int nameMark = line.indexOf(NAME_MARK);
+                email = line.substring(mark + 1, nameMark).toLowerCase(Locale.ROOT);
+                activity.names().putIfAbsent(email, line.substring(nameMark + 1));
+                path = null;
+                width = -1;
+            } else if (line.startsWith("diff ")) {
+                path = line.startsWith("diff --cc ") ? unquote(line.substring("diff --cc ".length())) : null;
+                width = -1;
+            } else if (line.startsWith("@@")) {
+                width = hunkWidth(line);
+            } else if (email != null && path != null && isMergeOwnLine(line, width)) {
+                activity.authorsByPath().computeIfAbsent(path, k -> new HashSet<>()).add(email);
+            }
+        }
+    }
+
+    /** Number of prefix columns (one per parent) of the hunk a {@code @@} header starts. */
+    private static int hunkWidth(String header) {
+        int ats = 0;
+        while (ats < header.length() && header.charAt(ats) == '@') ats++;
+        return ats - 1;
+    }
+
+    /**
+     * Whether a hunk line differs from every parent: added ({@code ++}) or removed ({@code --}) in
+     * all prefix columns. A line with a mark in only some columns was taken from one parent as is.
+     */
+    private static boolean isMergeOwnLine(String line, int width) {
+        if (width <= 0 || line.length() < width) return false;
+        String prefix = line.substring(0, width);
+        return prefix.chars().allMatch(c -> c == '+') || prefix.chars().allMatch(c -> c == '-');
+    }
+
+    /** Undoes git's C-style quoting of a path with special characters (only the common escapes). */
+    private static String unquote(String path) {
+        if (path.length() < 2 || !path.startsWith("\"") || !path.endsWith("\"")) return path;
+        return path.substring(1, path.length() - 1).replace("\\\"", "\"").replace("\\\\", "\\");
     }
 
     /**
@@ -239,6 +301,68 @@ public class GitUtil {
             return authors.stream().anyMatch(selected::contains);
         }
         return authors.isEmpty() || !selected.containsAll(authors);
+    }
+
+    /**
+     * Who wrote and who removed the lines of one file over {@code base..HEAD}.
+     *
+     * @param lineAuthors author email per line at HEAD (see {@link #readLineAuthors})
+     * @param removedBy   author emails per removed line content (see {@link #parseRemovedLines})
+     */
+    public record FileAuthorship(List<String> lineAuthors, Map<String, Set<String>> removedBy) {}
+
+    /** Reads {@link FileAuthorship} for {@code relativePath}, crediting merges as {@code mergeMode} says. */
+    @NotNull
+    public static FileAuthorship readFileAuthorship(@NotNull GitRepository repository, @NotNull GitRevisionNumber base,
+                                                    @NotNull String relativePath,
+                                                    @NotNull GitScopeSettings.AuthorMergeMode mergeMode)
+            throws VcsException {
+        List<String> lineAuthors = readLineAuthors(repository, base, relativePath, mergeMode);
+        GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.LOG);
+        handler.setSilent(true);
+        handler.addParameters(mergeMode.gitLogOption(), "-p", "--no-renames", "--no-color", "--format=%x01%ae%x02%an",
+                              base.asString() + "..HEAD");
+        handler.endOptions();
+        handler.addParameters(relativePath);
+        return new FileAuthorship(lineAuthors, parseRemovedLines(Git.getInstance().runCommand(handler).getOutputOrThrow()));
+    }
+
+    /**
+     * Parses {@code git log -p --format=%x01%ae%x02%an} output (plain or combined diffs) into the
+     * authors who removed each line content. A merge only removes the lines gone from every parent
+     * ({@code --}); one removed from a single column was dropped by the other side's commits. Lines
+     * without a letter or digit (braces, blank lines) are too common to tell who removed them and
+     * are left out.
+     */
+    @NotNull
+    public static Map<String, Set<String>> parseRemovedLines(@NotNull String output) {
+        Map<String, Set<String>> removedBy = new HashMap<>();
+        String email = null;
+        int width = -1; // Prefix columns of the current hunk (one per parent); -1 outside a hunk.
+        for (String line : output.split("\n")) {
+            int mark = line.indexOf(HEADER_MARK);
+            if (mark >= 0) {
+                email = line.substring(mark + 1, line.indexOf(NAME_MARK)).toLowerCase(Locale.ROOT);
+                width = -1;
+            } else if (line.startsWith("diff ")) {
+                width = -1;
+            } else if (line.startsWith("@@")) {
+                width = hunkWidth(line);
+            } else if (email != null && isMergeOwnLine(line, width) && line.charAt(0) == '-') {
+                String content = stripCr(line.substring(width));
+                if (isDistinctive(content)) removedBy.computeIfAbsent(content, k -> new HashSet<>()).add(email);
+            }
+        }
+        return removedBy;
+    }
+
+    /** Whether a line says enough (has a letter or digit) to be matched to whoever removed it. */
+    public static boolean isDistinctive(@NotNull String line) {
+        return line.chars().anyMatch(Character::isLetterOrDigit);
+    }
+
+    public static @NotNull String stripCr(@NotNull String line) {
+        return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
     }
 
     /**

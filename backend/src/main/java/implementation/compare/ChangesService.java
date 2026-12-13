@@ -94,9 +94,9 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
      */
     private final Map<String, CachedActivity> activityCache = new ConcurrentHashMap<>();
 
-    /** Per-line authors of files at HEAD, blamed over one base..HEAD range of a repository. */
+    /** Line authorship of files, read over one base..HEAD range of a repository. */
     private record CachedBlames(String base, String head, GitScopeSettings.AuthorMergeMode mergeMode,
-                                Map<String, List<String>> lineAuthorsByPath) {}
+                                Map<String, GitUtil.FileAuthorship> authorshipByPath) {}
 
     /** Blames per repository path; like {@link #activityCache}, valid until the base or HEAD moves. */
     private final Map<String, CachedBlames> blameCache = new ConcurrentHashMap<>();
@@ -513,12 +513,12 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
         if (!path.startsWith(rootPrefix) || after.getFile().getFileType().isBinary()) return change;
         String relativePath = path.substring(rootPrefix.length());
         var narrowed = new utils.AuthorFilteredRevision(before, after, relativePath, filter,
-                () -> lineAuthors(repo, base, relativePath));
+                () -> fileAuthorship(repo, base, relativePath));
         return new Change(narrowed, after, change.getFileStatus());
     }
 
-    /** Per-line authors of {@code relativePath} at HEAD over {@code base..HEAD}, cached until base or HEAD moves. */
-    private List<String> lineAuthors(GitRepository repo, GitRevisionNumber base, String relativePath)
+    /** Line authorship of {@code relativePath} over {@code base..HEAD}, cached until base or HEAD moves. */
+    private GitUtil.FileAuthorship fileAuthorship(GitRepository repo, GitRevisionNumber base, String relativePath)
             throws VcsException {
         String repoPath = repo.getRoot().getPath();
         String head = repo.getCurrentRevision();
@@ -529,12 +529,12 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
             cached = new CachedBlames(base.asString(), String.valueOf(head), mergeMode, new ConcurrentHashMap<>());
             if (head != null) blameCache.put(repoPath, cached);
         }
-        List<String> authors = cached.lineAuthorsByPath().get(relativePath);
-        if (authors == null) {
-            authors = GitUtil.readLineAuthors(repo, base, relativePath, mergeMode);
-            cached.lineAuthorsByPath().put(relativePath, authors);
+        GitUtil.FileAuthorship authorship = cached.authorshipByPath().get(relativePath);
+        if (authorship == null) {
+            authorship = GitUtil.readFileAuthorship(repo, base, relativePath, mergeMode);
+            cached.authorshipByPath().put(relativePath, authorship);
         }
-        return authors;
+        return authorship;
     }
 
     private static void addRelativePath(com.intellij.openapi.vcs.changes.ContentRevision revision, String rootPrefix,

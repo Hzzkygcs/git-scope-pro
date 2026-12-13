@@ -53,6 +53,35 @@ public class AuthorFilteredRevisionTest {
         assertEquals(head, AuthorFilteredRevision.applyHidden(base, head, List.of(insert), r -> false));
     }
 
+    /** Mirrors {@code git log -p --cc --format=%x01%ae%x02%an -- f}: a regular commit and a merge. */
+    private static final String PATCHES = String.join("\n",
+            "\u0001Fauzan@x\u0002Fauzan", "",
+            "diff --git a/f b/f", "--- a/f", "+++ b/f",
+            "@@ -1,3 +1,1 @@", " keep", "-\tChatbotType: mapData[15],", "-}", "+added",
+            "\u0001me@x\u0002Me", "",
+            "diff --cc f", "--- a/f", "+++ b/f",
+            "@@@ -1,3 -1,3 +1,1 @@@", "- ours line", " -theirs line", "--gone from both", "++merged", "");
+
+    @Test
+    public void parsesWhoRemovedWhichLines() {
+        var removed = GitUtil.parseRemovedLines(PATCHES);
+        assertEquals(Set.of("fauzan@x"), removed.get("\tChatbotType: mapData[15],"));
+        // A merge removes only what is gone from both parents; one side's lines were dropped by the other side.
+        assertEquals(Set.of("me@x"), removed.get("gone from both"));
+        // A lone brace says nothing about who removed it, and "--- a/f" is a header, not a line.
+        assertEquals(Set.of("\tChatbotType: mapData[15],", "gone from both"), removed.keySet());
+    }
+
+    @Test
+    public void attributesDeletionsToWhoeverRemovedTheLines() {
+        var authorship = new GitUtil.FileAuthorship(Arrays.asList("me@x", null), GitUtil.parseRemovedLines(PATCHES));
+        String[] base = {"x", "\tChatbotType: mapData[15],", "}", "y"};
+        assertEquals(Set.of("fauzan@x"), AuthorFilteredRevision.hunkAuthors(new Range(1, 1, 1, 3), base, authorship));
+        assertEquals(Set.of("me@x", "fauzan@x"),
+                AuthorFilteredRevision.hunkAuthors(new Range(0, 1, 1, 2), base, authorship));
+        assertEquals(Set.of(), AuthorFilteredRevision.hunkAuthors(new Range(1, 2, 2, 3), base, authorship));
+    }
+
     @Test
     public void appliesTheFileRuleToHunkAuthors() {
         List<String> selected = List.of("bob@example.com");
