@@ -6,6 +6,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.RightAlignedToolbarAction;
 import com.intellij.openapi.actionSystem.Toggleable;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.DumbAwareAction;
@@ -26,6 +27,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import service.GitService;
 import service.ViewService;
+import system.Defs;
 import utils.GitUtil;
 
 import javax.swing.*;
@@ -40,6 +42,7 @@ import java.util.Map;
  * The filter is stored on the tab's model, so every comparison tab has its own.
  */
 public class AuthorFilterAction extends DumbAwareAction implements RightAlignedToolbarAction {
+    private static final Logger LOG = Defs.getLogger(AuthorFilterAction.class);
 
     public AuthorFilterAction() {
         super("Filter by Author…", "Show only files changed by selected authors, or hide them", AllIcons.General.User);
@@ -73,25 +76,38 @@ public class AuthorFilterAction extends DumbAwareAction implements RightAlignedT
 
         new Task.Backgroundable(project, "Reading commit authors", true) {
             private final Map<String, String> authors = new LinkedHashMap<>();
+            private int readRepositories;
+            private final List<String> failures = new ArrayList<>();
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
+                ChangesService changesService = project.getService(ChangesService.class);
                 List<GitRepository> repositories = project.getService(GitService.class).getRepositories();
                 for (GitRepository repo : repositories) {
+                    indicator.checkCanceled();
                     String scopeRef = ChangesService.getBranchToCompare(model.getTargetBranchMap(), repo, repositories.size());
                     if (GitService.BRANCH_HEAD.equals(scopeRef)) continue;
                     GitRevisionNumber base = ChangesService.resolveScopeBase(repo, scopeRef);
                     if (base == null) continue;
                     try {
-                        GitUtil.listAuthors(repo, base).forEach(a -> authors.putIfAbsent(a.email(), a.name()));
+                        GitUtil.listAuthors(changesService.authorActivity(repo, base))
+                                .forEach(a -> authors.putIfAbsent(a.email(), a.name()));
+                        readRepositories++;
                     } catch (VcsException ex) {
-                        throw new RuntimeException(ex.getMessage(), ex);
+                        // One unreadable repository must not hide the authors of the others.
+                        LOG.warn("Could not read commit authors of " + repo.getRoot().getPath(), ex);
+                        failures.add(repo.getRoot().getName() + ": " + ex.getMessage());
                     }
                 }
             }
 
             @Override
             public void onSuccess() {
+                if (readRepositories == 0 && !failures.isEmpty()) {
+                    Messages.showErrorDialog(project, "Could not read commit authors.\n" + String.join("\n", failures),
+                                             "Filter by Author");
+                    return;
+                }
                 AuthorFilter current = model.getAuthorFilter();
                 // Keep filtered authors listed even if they no longer have commits in the range.
                 if (current != null) current.emails().forEach(email -> authors.putIfAbsent(email, email));

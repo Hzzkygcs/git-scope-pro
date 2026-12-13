@@ -83,6 +83,15 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
     // Cache for storing changes per repository (stores RepoChangesResult to preserve scope/local separation)
     private final Map<String, RepoChangesResult> changesCache = new ConcurrentHashMap<>();
 
+    /** Author activity of the last base..HEAD range read per repository path. */
+    private record CachedActivity(String base, String head, GitUtil.AuthorActivity activity) {}
+
+    /**
+     * Kept apart from {@link #changesCache}, which every filesystem-checking refresh clears: the
+     * activity only depends on the base and HEAD commits, so it stays valid until either moves.
+     */
+    private final Map<String, CachedActivity> activityCache = new ConcurrentHashMap<>();
+
     /**
      * Collects changes and reports them to {@code callBack}.
      *
@@ -163,7 +172,7 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
                             repoResult = doCollectChanges(currentProject, repo, branchToCompare, authorFilter);
 
                             // Cache the complete result (but don't cache error states)
-                            if (!(repoResult.mergedChanges() instanceof ErrorStateList)) {
+                            if (repoResult.cacheable() && !(repoResult.mergedChanges() instanceof ErrorStateList)) {
                                 // Create deep copies to avoid modification issues
                                 RepoChangesResult cachedResult = new RepoChangesResult(
                                     new ArrayList<>(repoResult.mergedChanges()),
@@ -295,6 +304,7 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
     // Method to clear cache when needed
     public void clearCache() {
         changesCache.clear();
+        activityCache.clear();
     }
 
     // Method to clear cache for specific repo (clears all entries for this repo across all branches)
@@ -302,6 +312,7 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
         String repoPath = repo.getRoot().getPath();
         // Remove all cache entries that start with this repo path
         changesCache.keySet().removeIf(key -> key.startsWith(repoPath + "|"));
+        activityCache.remove(repoPath);
     }
 
     /**
@@ -388,7 +399,13 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
      * @param scopeChanges Scope changes only (from target branch comparison)
      * @param localChanges Local changes only (towards HEAD, filtered by repository)
      */
-    public record RepoChangesResult(Collection<Change> mergedChanges, Collection<Change> scopeChanges, Collection<Change> localChanges) {}
+    public record RepoChangesResult(Collection<Change> mergedChanges, Collection<Change> scopeChanges,
+                                    Collection<Change> localChanges, boolean cacheable) {
+        public RepoChangesResult(Collection<Change> mergedChanges, Collection<Change> scopeChanges,
+                                 Collection<Change> localChanges) {
+            this(mergedChanges, scopeChanges, localChanges, true);
+        }
+    }
 
     /**
      * Resolves the revision a scope diffs HEAD against: the merge base for a range scope
@@ -420,30 +437,51 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
     }
 
     /**
-     * Keeps the scope changes whose file was touched by the commits the author filter selects.
+     * Returns who changed what between {@code base} and HEAD in {@code repo}, reusing the last read
+     * while neither commit has moved.
+     */
+    public GitUtil.AuthorActivity authorActivity(GitRepository repo, GitRevisionNumber base) throws VcsException {
+        String repoPath = repo.getRoot().getPath();
+        String head = repo.getCurrentRevision();
+        CachedActivity cached = activityCache.get(repoPath);
+        if (cached != null && head != null && cached.head().equals(head) && cached.base().equals(base.asString())) {
+            return cached.activity();
+        }
+        GitUtil.AuthorActivity activity = GitUtil.readAuthorActivity(repo, base);
+        if (head != null) {
+            activityCache.put(repoPath, new CachedActivity(base.asString(), head, activity));
+        }
+        return activity;
+    }
+
+    /**
+     * Keeps the scope changes the author filter selects (see {@link GitUtil#keepsChange}).
      * The diff of a kept file is still the full net diff, including other authors' edits in it.
      */
-    private static Collection<Change> filterByAuthor(GitRepository repo, GitRevisionNumber base,
-                                                     Collection<Change> scopeChanges, AuthorFilter filter)
+    private Collection<Change> filterByAuthor(GitRepository repo, GitRevisionNumber base,
+                                              Collection<Change> scopeChanges, AuthorFilter filter)
             throws VcsException {
-        GitUtil.AuthorActivity activity = GitUtil.readAuthorActivity(repo, base);
-        Set<String> keep = GitUtil.filterPaths(activity, filter.emails(), filter.exclude());
+        GitUtil.AuthorActivity activity = authorActivity(repo, base);
         String rootPrefix = repo.getRoot().getPath() + "/";
         Collection<Change> filtered = new ArrayList<>();
         for (Change change : scopeChanges) {
-            if (touches(change.getBeforeRevision(), rootPrefix, keep)
-                    || touches(change.getAfterRevision(), rootPrefix, keep)) {
+            List<String> paths = new ArrayList<>(2);
+            addRelativePath(change.getBeforeRevision(), rootPrefix, paths);
+            addRelativePath(change.getAfterRevision(), rootPrefix, paths);
+            if (GitUtil.keepsChange(activity, filter.emails(), filter.exclude(), paths)) {
                 filtered.add(change);
             }
         }
         return filtered;
     }
 
-    private static boolean touches(com.intellij.openapi.vcs.changes.ContentRevision revision, String rootPrefix,
-                                   Set<String> relativePaths) {
-        if (revision == null) return false;
+    private static void addRelativePath(com.intellij.openapi.vcs.changes.ContentRevision revision, String rootPrefix,
+                                        List<String> paths) {
+        if (revision == null) return;
         String path = revision.getFile().getPath();
-        return path.startsWith(rootPrefix) && relativePaths.contains(path.substring(rootPrefix.length()));
+        if (path.startsWith(rootPrefix)) {
+            paths.add(path.substring(rootPrefix.length()));
+        }
     }
 
     public RepoChangesResult doCollectChanges(Project project, GitRepository repo, String scopeRef,
@@ -452,6 +490,7 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
         Collection<Change> scopeChanges;
         Collection<Change> mergedChanges;
         Collection<Change> repoLocalChanges;
+        boolean filterFailed = false;
 
         try {
             // Local Changes
@@ -484,7 +523,15 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
                  * the result the net pull-request diff instead of a union of every commit's changes. */
                 scopeChanges = GitUtil.getDiffChanges(repo, file, revisionNumber);
                 if (AuthorFilter.isActive(authorFilter)) {
-                    scopeChanges = filterByAuthor(repo, revisionNumber, scopeChanges, authorFilter);
+                    try {
+                        scopeChanges = filterByAuthor(repo, revisionNumber, scopeChanges, authorFilter);
+                    } catch (VcsException e) {
+                        /* Showing every change beats an empty tab. The result is not cached, so the
+                         * next collection retries the filter instead of serving this fallback. */
+                        LOG.warn("Author filter failed for repository " + repoPath
+                                + ", showing unfiltered changes: " + e.getMessage());
+                        filterFailed = true;
+                    }
                 }
                 LOG.debug("ChangesService - Repository: " + repoPath + ", Scope: " + scopeRef + ", base: " + revisionNumber.asString() + ", scopeChanges count: " + scopeChanges.size());
             }
@@ -520,7 +567,7 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
             return new RepoChangesResult(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         }
 
-        return new RepoChangesResult(mergedChanges, scopeChanges, repoLocalChanges);
+        return new RepoChangesResult(mergedChanges, scopeChanges, repoLocalChanges, !filterFailed);
     }
 
 }

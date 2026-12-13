@@ -146,8 +146,13 @@ public class GitUtil {
     /** An author as reported by {@code git log}: the email is the stable key, the name is for display. */
     public record Author(String email, String name) {}
 
-    /** Files touched per author email, plus the display name seen for each email. */
-    public record AuthorActivity(Map<String, String> names, Map<String, Set<String>> filesByEmail) {}
+    /**
+     * Who changed what between a base and HEAD.
+     *
+     * @param names         display name per author email (lower case), in log order
+     * @param authorsByPath author emails per repository-relative path
+     */
+    public record AuthorActivity(Map<String, String> names, Map<String, Set<String>> authorsByPath) {}
 
     private static final char HEADER_MARK = '\u0001';
     private static final char NAME_MARK = '\u0002';
@@ -169,8 +174,8 @@ public class GitUtil {
     @NotNull
     public static AuthorActivity parseAuthorActivity(@NotNull String output) {
         Map<String, String> names = new LinkedHashMap<>();
-        Map<String, Set<String>> files = new HashMap<>();
-        Set<String> current = null;
+        Map<String, Set<String>> authorsByPath = new HashMap<>();
+        String currentEmail = null;
         for (String raw : output.split("\u0000")) {
             // Each commit's header is followed by a newline before its first path.
             String token = raw.replaceFirst("^\\n+", "");
@@ -180,38 +185,45 @@ public class GitUtil {
                 int nameMark = token.indexOf(NAME_MARK);
                 String email = token.substring(mark + 1, nameMark).toLowerCase(Locale.ROOT);
                 names.putIfAbsent(email, token.substring(nameMark + 1));
-                current = files.computeIfAbsent(email, k -> new HashSet<>());
+                currentEmail = email;
                 continue;
             }
-            if (current != null) current.add(token);
+            if (currentEmail != null) {
+                authorsByPath.computeIfAbsent(token, k -> new HashSet<>()).add(currentEmail);
+            }
         }
-        return new AuthorActivity(names, files);
+        return new AuthorActivity(names, authorsByPath);
     }
 
-    /** Lists the authors of commits between {@code base} and HEAD. */
+    /** Lists the authors in {@code activity}, sorted by display name. */
     @NotNull
-    public static List<Author> listAuthors(@NotNull GitRepository repository,
-                                           @NotNull GitRevisionNumber base) throws VcsException {
+    public static List<Author> listAuthors(@NotNull AuthorActivity activity) {
         List<Author> authors = new ArrayList<>();
-        readAuthorActivity(repository, base).names().forEach((email, name) -> authors.add(new Author(email, name)));
+        activity.names().forEach((email, name) -> authors.add(new Author(email, name)));
         authors.sort(Comparator.comparing(a -> a.name().toLowerCase(Locale.ROOT)));
         return authors;
     }
 
     /**
-     * Returns the paths whose diff should stay visible for {@code filter}: with "include", files
-     * touched by a selected author; with "exclude", files touched by anyone but the selected authors.
+     * Decides whether a changed file stays visible under an author filter.
+     * Focus mode keeps it when a selected author touched any of {@code paths}. Exclude mode hides it
+     * only when every author who touched it is selected; a file no commit in the range touched
+     * (e.g. one changed on the base side of a non-range scope) is kept, since no selected author
+     * is responsible for it.
+     *
+     * @param paths repository-relative paths of the change (both sides of a rename or move)
      */
-    @NotNull
-    public static Set<String> filterPaths(@NotNull AuthorActivity activity, @NotNull Collection<String> selectedEmails,
-                                          boolean exclude) {
+    public static boolean keepsChange(@NotNull AuthorActivity activity, @NotNull Collection<String> selectedEmails,
+                                      boolean exclude, @NotNull Collection<String> paths) {
         Set<String> selected = new HashSet<>();
         selectedEmails.forEach(e -> selected.add(e.toLowerCase(Locale.ROOT)));
-        Set<String> result = new HashSet<>();
-        activity.filesByEmail().forEach((email, paths) -> {
-            if (selected.contains(email) != exclude) result.addAll(paths);
-        });
-        return result;
+        Set<String> authors = new HashSet<>();
+        paths.forEach(path -> authors.addAll(activity.authorsByPath().getOrDefault(path, Set.of())));
+
+        if (!exclude) {
+            return authors.stream().anyMatch(selected::contains);
+        }
+        return authors.isEmpty() || !selected.containsAll(authors);
     }
 
 }

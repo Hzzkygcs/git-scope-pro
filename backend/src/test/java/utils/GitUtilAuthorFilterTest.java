@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class GitUtilAuthorFilterTest {
 
@@ -14,33 +16,65 @@ public class GitUtilAuthorFilterTest {
             "\u0001Alice@Example.com\u0002Alice",
             "\nsrc/A.java", "src/Shared.java", "",
             "\u0001bob@example.com\u0002Bob",
-            "\nsrc/B.java", "src/Shared.java", "",
+            "\nsrc/B.java", "src/Shared.java", "src/Old.java", "",
             "\u0001alice@example.com\u0002Alice",
             "\nsrc/C.java", "");
 
+    private static final GitUtil.AuthorActivity ACTIVITY = GitUtil.parseAuthorActivity(LOG);
+
+    private static boolean focus(List<String> authors, String... paths) {
+        return GitUtil.keepsChange(ACTIVITY, authors, false, List.of(paths));
+    }
+
+    private static boolean exclude(List<String> authors, String... paths) {
+        return GitUtil.keepsChange(ACTIVITY, authors, true, List.of(paths));
+    }
+
     @Test
-    public void groupsFilesByLowerCasedAuthorEmail() {
-        GitUtil.AuthorActivity activity = GitUtil.parseAuthorActivity(LOG);
-        assertEquals(List.of("alice@example.com", "bob@example.com"), List.copyOf(activity.names().keySet()));
-        assertEquals("Alice", activity.names().get("alice@example.com"));
-        assertEquals(Set.of("src/A.java", "src/Shared.java", "src/C.java"),
-                     activity.filesByEmail().get("alice@example.com"));
-        assertEquals(Set.of("src/B.java", "src/Shared.java"), activity.filesByEmail().get("bob@example.com"));
+    public void indexesAuthorsByPathWithLowerCasedEmails() {
+        assertEquals(List.of("alice@example.com", "bob@example.com"), List.copyOf(ACTIVITY.names().keySet()));
+        assertEquals("Alice", ACTIVITY.names().get("alice@example.com"));
+        assertEquals(Set.of("alice@example.com"), ACTIVITY.authorsByPath().get("src/C.java"));
+        assertEquals(Set.of("alice@example.com", "bob@example.com"), ACTIVITY.authorsByPath().get("src/Shared.java"));
+    }
+
+    @Test
+    public void listsAuthorsSortedByName() {
+        assertEquals(List.of(new GitUtil.Author("alice@example.com", "Alice"), new GitUtil.Author("bob@example.com", "Bob")),
+                     GitUtil.listAuthors(ACTIVITY));
     }
 
     @Test
     public void focusKeepsFilesTouchedBySelectedAuthors() {
-        GitUtil.AuthorActivity activity = GitUtil.parseAuthorActivity(LOG);
-        assertEquals(Set.of("src/B.java", "src/Shared.java"),
-                     GitUtil.filterPaths(activity, List.of("BOB@example.com"), false));
+        assertTrue(focus(List.of("BOB@example.com"), "src/B.java"));
+        assertTrue(focus(List.of("bob@example.com"), "src/Shared.java"));
+        assertFalse(focus(List.of("bob@example.com"), "src/A.java"));
     }
 
     @Test
-    public void excludeHidesFilesTouchedOnlyBySelectedAuthors() {
-        GitUtil.AuthorActivity activity = GitUtil.parseAuthorActivity(LOG);
-        // Shared.java stays: Alice touched it too.
-        assertEquals(Set.of("src/A.java", "src/Shared.java", "src/C.java"),
-                     GitUtil.filterPaths(activity, List.of("bob@example.com"), true));
+    public void focusHidesFilesNoCommitInRangeTouched() {
+        assertFalse(focus(List.of("bob@example.com"), "README.md"));
+    }
+
+    @Test
+    public void excludeHidesOnlyFilesTouchedSolelyBySelectedAuthors() {
+        assertFalse(exclude(List.of("bob@example.com"), "src/B.java"));
+        // Alice touched Shared.java too.
+        assertTrue(exclude(List.of("bob@example.com"), "src/Shared.java"));
+        assertTrue(exclude(List.of("bob@example.com"), "src/A.java"));
+        assertFalse(exclude(List.of("bob@example.com", "alice@example.com"), "src/Shared.java"));
+    }
+
+    @Test
+    public void excludeKeepsFilesNoCommitInRangeTouched() {
+        // e.g. a file changed on the base side of a non-range scope: no selected author is responsible.
+        assertTrue(exclude(List.of("bob@example.com"), "README.md"));
+    }
+
+    @Test
+    public void renameCountsAuthorsOfBothPaths() {
+        assertTrue(focus(List.of("bob@example.com"), "src/Old.java", "src/New.java"));
+        assertFalse(exclude(List.of("bob@example.com"), "src/Old.java", "src/New.java"));
     }
 
     @Test
