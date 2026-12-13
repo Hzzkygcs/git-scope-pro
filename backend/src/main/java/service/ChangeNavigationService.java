@@ -160,22 +160,32 @@ public final class ChangeNavigationService {
         ViewService viewService = project.getService(ViewService.class);
         if (viewService == null) return;
 
-        Map<String, Change> scopeChanges = viewService.getScopeChangesMap();
-        if (scopeChanges == null || scopeChanges.isEmpty()) {
-            LOG.debug("ShowDiff: no scope changes");
+        /* Every file the tree lists (scope changes plus local-only edits), not just the scope
+         * changes: otherwise files with only uncommitted edits, and every file of the HEAD tab,
+         * had no diff to show. */
+        Map<String, Change> changes = viewService.getCurrentScopeChangesMap();
+        if (changes == null || changes.isEmpty()) {
+            LOG.debug("ShowDiff: no changes");
             return;
         }
 
-        String targetPath = resolveDiffTarget(currentFilePath, scopeChanges);
+        String targetPath = resolveDiffTarget(currentFilePath, changes);
         if (targetPath == null) {
             LOG.debug("ShowDiff: no target file");
             return;
         }
-        Change change = scopeChanges.get(targetPath);
-        if (change == null) return;
+        Change change = changes.get(targetPath);
+        if (change != null) showDiff(targetPath, change, replacePrevious);
+    }
 
+    /**
+     * Shows the Git Scope diff of {@code change} (a file of the tree) as an editor tab; with
+     * {@code replacePrevious} it replaces the diff tab the previous such call opened.
+     */
+    public void showDiff(@NotNull String path, @NotNull Change change, boolean replacePrevious) {
+        ViewService viewService = project.getService(ViewService.class);
+        if (viewService == null) return;
         String scopeName = scopeDisplayName(viewService);
-        final String path = targetPath;
         final String signature = changeSignature(change);
         ApplicationManager.getApplication().invokeLater(() -> {
             if (project.isDisposed()) return;
@@ -251,13 +261,13 @@ public final class ChangeNavigationService {
         if (vf != null) highlightInToolWindow(vf);
     }
 
-    private @Nullable String resolveDiffTarget(@Nullable String currentFilePath, Map<String, Change> scopeChanges) {
-        if (currentFilePath != null && scopeChanges.containsKey(currentFilePath)) {
+    private @Nullable String resolveDiffTarget(@Nullable String currentFilePath, Map<String, Change> changes) {
+        if (currentFilePath != null && changes.containsKey(currentFilePath)) {
             return currentFilePath;
         }
         /* Fallback: the last file we navigated to (e.g. when a diff tab is currently focused, so the
          * frontend has no underlying changed-file editor). */
-        if (lastNavigatedFile != null && scopeChanges.containsKey(lastNavigatedFile)) {
+        if (lastNavigatedFile != null && changes.containsKey(lastNavigatedFile)) {
             return lastNavigatedFile;
         }
         return null;

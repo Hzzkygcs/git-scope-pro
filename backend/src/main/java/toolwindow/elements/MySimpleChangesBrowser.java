@@ -374,10 +374,14 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
     /** Opens the change's Git Scope diff in an editor tab (the same one as Cmd+D), replacing the diff tab the previous click opened. */
     private void showDiffInEditorTab(Change change) {
         VirtualFile file = change.getVirtualFile();
-        if (file == null) return;
+        if (file == null) {
+            // A deleted file has no working-tree side for the editor-tab diff: use the platform diff.
+            showDiff();
+            return;
+        }
         service.ChangeNavigationService navigation = myProject.getService(service.ChangeNavigationService.class);
         navigation.setLastNavigatedFile(file.getPath());
-        navigation.showDiff(file.getPath(), true);
+        navigation.showDiff(file.getPath(), change, true);
     }
 
     /** Opens the file in a regular (permanent) tab; PDF, DOCX and friends go to their associated application. */
@@ -421,15 +425,13 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         javax.swing.tree.TreePath path = tree.getSelectionPath();
         if (path == null) return;
         /*
-         * The click already opened the diff, so a real double-click must not also open the file.
-         * Enter reaches this handler too and has no click behind it: it opens the diff.
+         * With "click opens diff", a double-click (or Enter) opens the diff rather than the file. After
+         * a click this only focuses the diff tab that click opened.
          */
         if (settings.GitScopeSettings.getInstance().isClickOpensDiff()) {
             Change selected = getSelectedLeafChange();
             if (selected != null) {
-                if (java.awt.EventQueue.getCurrentEvent() instanceof java.awt.event.KeyEvent) {
-                    showDiffInEditorTab(selected);
-                }
+                showDiffInEditorTab(selected);
                 return;
             }
         }
