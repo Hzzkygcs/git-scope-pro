@@ -199,7 +199,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
                 if (e.getClickCount() == 1) {
 
                     // Check if Shift or Ctrl is pressed - if so, skip opening file
-                    if (e.isShiftDown() || e.isControlDown()) {
+                    if (e.isShiftDown() || e.isControlDown() || e.isMetaDown()) {
                         return; // Let the default selection behavior handle it
                     }
 
@@ -211,11 +211,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
                      */
                     Change clickedChange = getClickedChange(e);
                     if (clickedChange != null && settings.GitScopeSettings.getInstance().isClickOpensDiff()) {
-                        showDiff();
-                        VirtualFile diffFile = clickedChange.getVirtualFile();
-                        if (diffFile != null) {
-                            myProject.getService(service.ChangeNavigationService.class).setLastNavigatedFile(diffFile.getPath());
-                        }
+                        showDiffInEditorTab(clickedChange);
                     } else if (clickedChange != null) {
                         VirtualFile file = clickedChange.getVirtualFile();
                         if (file != null && isPreviewTabEnabled(myProject)) {
@@ -372,6 +368,15 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         return "";
     }
 
+    /** Opens the change's Git Scope diff in an editor tab (the same one as Cmd+D), replacing the diff tab the previous click opened. */
+    private void showDiffInEditorTab(Change change) {
+        VirtualFile file = change.getVirtualFile();
+        if (file == null) return;
+        service.ChangeNavigationService navigation = myProject.getService(service.ChangeNavigationService.class);
+        navigation.setLastNavigatedFile(file.getPath());
+        navigation.showDiff(file.getPath(), true);
+    }
+
     /** Opens the file in a regular (permanent) tab; PDF, DOCX and friends go to their associated application. */
     private void openFile(VirtualFile file) {
         /*
@@ -412,8 +417,19 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         JTree tree = getViewer();
         javax.swing.tree.TreePath path = tree.getSelectionPath();
         if (path == null) return;
-        /* The click already opened the diff; a double-click must not also open the file. */
-        if (settings.GitScopeSettings.getInstance().isClickOpensDiff() && getSelectedLeafChange() != null) return;
+        /*
+         * The click already opened the diff, so a real double-click must not also open the file.
+         * Enter reaches this handler too and has no click behind it: it opens the diff.
+         */
+        if (settings.GitScopeSettings.getInstance().isClickOpensDiff()) {
+            Change selected = getSelectedLeafChange();
+            if (selected != null) {
+                if (java.awt.EventQueue.getCurrentEvent() instanceof java.awt.event.KeyEvent) {
+                    showDiffInEditorTab(selected);
+                }
+                return;
+            }
+        }
 
         Object node = path.getLastPathComponent();
         Change change = null;

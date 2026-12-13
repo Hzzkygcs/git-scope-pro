@@ -63,9 +63,6 @@
             <add-to-group group-id="ToolsMenu" anchor="last"/>
             <keyboard-shortcut keymap="$default" first-keystroke="alt H"/>
         </action>
-        <!-- No default shortcut: assign one in Settings | Keymap when "click opens diff" is on. -->
-        <action id="GitScope.OpenFile" class="toolwindow.VcsTreeActions$OpenFileAction"
-                text="Open File from Git Scope" description="Open the selected Git Scope file in the editor"/>
         <action id="listener.VcsContextMenuAction" class="listener.VcsContextMenuAction" text="Use Commit as Git Scope" icon="AllIcons.Actions.Diff">
             <add-to-group group-id="Vcs.Log.ContextMenu" anchor="after"
                           relative-to-action="Vcs.CopyRevisionNumberAction"/>

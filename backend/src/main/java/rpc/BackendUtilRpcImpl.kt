@@ -35,6 +35,11 @@ class BackendUtilRpcImpl : UtilRpcApi {
         project.service<service.ChangeNavigationService>().showDiff(currentFilePath)
     }
 
+    override suspend fun openSelectedTreeFile(projectId: ProjectId) {
+        val project = projectId.findProjectOrNull() ?: return
+        project.service<service.ChangeNavigationService>().openSelectedTreeFile()
+    }
+
     override suspend fun renameTab(projectId: ProjectId, tabIndex: Int, newName: String) {
         val project = projectId.findProjectOrNull() ?: return
         project.service<service.TabActionService>().renameTab(tabIndex, newName)

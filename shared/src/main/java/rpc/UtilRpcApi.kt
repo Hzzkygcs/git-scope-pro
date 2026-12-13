@@ -79,6 +79,9 @@ interface UtilRpcApi : RemoteApi<Unit> {
      */
     suspend fun showDiff(projectId: ProjectId, currentFilePath: String?)
 
+    /** Opens the file selected in the Git Scope tree in a regular editor tab. */
+    suspend fun openSelectedTreeFile(projectId: ProjectId)
+
     /**
      * Tab operations for the tool window's tab context menu, addressed by tab index.
      *

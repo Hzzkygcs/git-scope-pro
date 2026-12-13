@@ -332,27 +332,6 @@ public class VcsTreeActions {
         }
     }
 
-    /** Opens the selected Git Scope tree file in an editor, regardless of the click behavior setting. */
-    public static class OpenFileAction extends AnAction {
-        @Override
-        public @NotNull ActionUpdateThread getActionUpdateThread() {
-            return ActionUpdateThread.EDT;
-        }
-
-        @Override
-        public void update(@NotNull AnActionEvent e) {
-            e.getPresentation().setEnabledAndVisible(
-                    e.getData(com.intellij.openapi.vcs.changes.ui.ChangesBrowserBase.DATA_KEY) instanceof toolwindow.elements.MySimpleChangesBrowser);
-        }
-
-        @Override
-        public void actionPerformed(@NotNull AnActionEvent e) {
-            if (e.getData(com.intellij.openapi.vcs.changes.ui.ChangesBrowserBase.DATA_KEY) instanceof toolwindow.elements.MySimpleChangesBrowser browser) {
-                browser.openSelectedFile();
-            }
-        }
-    }
-
     public static class SelectOpenedFileAction extends AnAction {
         public SelectOpenedFileAction() {
             super("Select Opened File", "Select the file currently open in the editor", AllIcons.General.Locate);

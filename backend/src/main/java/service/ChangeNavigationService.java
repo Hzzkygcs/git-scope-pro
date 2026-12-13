@@ -52,6 +52,9 @@ public final class ChangeNavigationService {
      * from where we were instead of resetting to the first file.
      */
     private volatile String lastNavigatedFile = null;
+
+    /** Diff tab last opened by a tree click; the next click replaces it. EDT only. */
+    private com.intellij.openapi.vfs.VirtualFile lastClickDiff = null;
     private volatile int lastNavigatedLine = -1;
 
     /**
@@ -146,6 +149,14 @@ public final class ChangeNavigationService {
      * selection, when no changed file is focused.
      */
     public void showDiff(@Nullable String currentFilePath) {
+        showDiff(currentFilePath, false);
+    }
+
+    /**
+     * Same as {@link #showDiff(String)}; with {@code replacePrevious} the diff tab opened by the
+     * previous such call is closed, so clicking through files reuses one diff tab.
+     */
+    public void showDiff(@Nullable String currentFilePath, boolean replacePrevious) {
         ViewService viewService = project.getService(ViewService.class);
         if (viewService == null) return;
 
@@ -178,6 +189,7 @@ public final class ChangeNavigationService {
             var cached = openDiffFiles.get(path);
             if (cached != null && cached.signature().equals(signature) && fem.isFileOpen(cached.file())) {
                 diffManager.showDiffFile(cached.file(), true);
+                replaceClickDiff(fem, cached.file(), replacePrevious);
                 highlightTreeFor(path);
                 return;
             }
@@ -195,7 +207,29 @@ public final class ChangeNavigationService {
             var diffFile = new com.intellij.diff.editor.ChainDiffVirtualFile(chain, title);
             openDiffFiles.put(path, new CachedDiff(diffFile, signature));
             diffManager.showDiffFile(diffFile, true);
+            replaceClickDiff(fem, diffFile, replacePrevious);
             highlightTreeFor(path);
+        });
+    }
+
+    /** Closes the previous click-opened diff tab (if any) and remembers this one. EDT only. */
+    private void replaceClickDiff(com.intellij.openapi.fileEditor.FileEditorManager fem,
+                                  com.intellij.openapi.vfs.VirtualFile shown, boolean replacePrevious) {
+        if (!replacePrevious) return;
+        var previous = lastClickDiff;
+        lastClickDiff = shown;
+        if (previous != null && !previous.equals(shown) && fem.isFileOpen(previous)) {
+            fem.closeFile(previous);
+        }
+    }
+
+    /** Opens the file selected in the Git Scope tree in a regular editor tab (the "Open File" action). */
+    public void openSelectedTreeFile() {
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (project.isDisposed()) return;
+            var toolWindow = project.getService(service.ToolWindowServiceInterface.class);
+            var tree = toolWindow == null ? null : toolWindow.getVcsTree();
+            if (tree != null) tree.openSelectedFile();
         });
     }
 

@@ -123,6 +123,11 @@ public class VcsTree extends JPanel {
         return paths;
     }
 
+    /** Opens the file selected in the tree in a regular editor tab. */
+    public void openSelectedFile() {
+        if (currentBrowser != null) currentBrowser.openSelectedFile();
+    }
+
     public void refreshReviewed() {
         if (currentBrowser != null) currentBrowser.refreshReviewed();
     }

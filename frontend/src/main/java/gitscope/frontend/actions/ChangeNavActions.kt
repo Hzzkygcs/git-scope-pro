@@ -100,6 +100,35 @@ class ShowDiffAction : AnAction(), DumbAware {
 }
 
 /**
+ * Opens the file selected in the Git Scope tree in a regular editor tab. Meant to be bound in Keymap
+ * when "click opens diff" is on; the tree and its selection live on the backend, so this delegates.
+ */
+class OpenFileAction : AnAction(), DumbAware {
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        val pid = project.projectId()
+        val cs = project.service<ChangeNavCoroutineScopeHolder>().scope
+        cs.launch {
+            try {
+                UtilRpcApi.getInstance().openSelectedTreeFile(pid)
+            } catch (t: Throwable) {
+                LOG.warn("OpenFile: openSelectedTreeFile failed", t)
+            }
+        }
+    }
+
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = e.project != null
+    }
+
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+    companion object {
+        private val LOG: Logger = Defs.getLogger(OpenFileAction::class.java)
+    }
+}
+
+/**
  * Project-level coroutine scope holder for firing the navigation RPC off the EDT. The platform
  * injects a scope tied to the project/plugin lifecycle.
  */
