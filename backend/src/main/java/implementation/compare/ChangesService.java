@@ -94,6 +94,13 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
      */
     private final Map<String, CachedActivity> activityCache = new ConcurrentHashMap<>();
 
+    /** Per-line authors of files at HEAD, blamed over one base..HEAD range of a repository. */
+    private record CachedBlames(String base, String head, GitScopeSettings.AuthorMergeMode mergeMode,
+                                Map<String, List<String>> lineAuthorsByPath) {}
+
+    /** Blames per repository path; like {@link #activityCache}, valid until the base or HEAD moves. */
+    private final Map<String, CachedBlames> blameCache = new ConcurrentHashMap<>();
+
     /**
      * Collects changes and reports them to {@code callBack}.
      *
@@ -473,24 +480,61 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
             List<String> paths = new ArrayList<>(2);
             addRelativePath(change.getBeforeRevision(), rootPrefix, paths);
             addRelativePath(change.getAfterRevision(), rootPrefix, paths);
-            if (GitUtil.keepsChange(activity, filter.emails(), filter.exclude(), paths)) {
-                filtered.add(narrowToAuthors(repo, base, change, rootPrefix, filter));
+            if (!GitUtil.keepsChange(activity, filter.emails(), filter.exclude(), paths)) continue;
+            Change narrowed = narrowToAuthors(repo, base, change, rootPrefix, filter);
+            /* A file touched by both kept and hidden authors can have all its remaining hunks hidden
+             * (e.g. the kept author's edits were later rewritten): it would only show an identical
+             * diff, so drop it. Files touched by one side only cannot, and skip the blame here. */
+            if (narrowed != change && mixesAuthors(activity, filter, paths)
+                    && ((utils.AuthorFilteredRevision) narrowed.getBeforeRevision()).hidesEverything()) {
+                continue;
             }
+            filtered.add(narrowed);
         }
         return filtered;
     }
 
+    /** Whether the filter would hide some of the file's hunks: focus with unselected authors, exclude with selected ones. */
+    private static boolean mixesAuthors(GitUtil.AuthorActivity activity, AuthorFilter filter, List<String> paths) {
+        Set<String> authors = new HashSet<>();
+        paths.forEach(path -> authors.addAll(activity.authorsByPath().getOrDefault(path, Set.of())));
+        return filter.exclude()
+                ? authors.stream().anyMatch(filter.emails()::contains)
+                : !filter.emails().containsAll(authors);
+    }
+
     /** Replaces a modified text file's base with one that only differs from HEAD in the kept hunks. */
-    private static Change narrowToAuthors(GitRepository repo, GitRevisionNumber base, Change change,
-                                          String rootPrefix, AuthorFilter filter) {
+    private Change narrowToAuthors(GitRepository repo, GitRevisionNumber base, Change change,
+                                   String rootPrefix, AuthorFilter filter) {
         var before = change.getBeforeRevision();
         var after = change.getAfterRevision();
         if (before == null || after == null || after instanceof CurrentContentRevision) return change;
         String path = after.getFile().getPath();
         if (!path.startsWith(rootPrefix) || after.getFile().getFileType().isBinary()) return change;
-        var narrowed = new utils.AuthorFilteredRevision(before, after, repo, base,
-                path.substring(rootPrefix.length()), filter, GitScopeSettings.getInstance().getAuthorMergeMode());
+        String relativePath = path.substring(rootPrefix.length());
+        var narrowed = new utils.AuthorFilteredRevision(before, after, relativePath, filter,
+                () -> lineAuthors(repo, base, relativePath));
         return new Change(narrowed, after, change.getFileStatus());
+    }
+
+    /** Per-line authors of {@code relativePath} at HEAD over {@code base..HEAD}, cached until base or HEAD moves. */
+    private List<String> lineAuthors(GitRepository repo, GitRevisionNumber base, String relativePath)
+            throws VcsException {
+        String repoPath = repo.getRoot().getPath();
+        String head = repo.getCurrentRevision();
+        GitScopeSettings.AuthorMergeMode mergeMode = GitScopeSettings.getInstance().getAuthorMergeMode();
+        CachedBlames cached = blameCache.get(repoPath);
+        if (cached == null || head == null || !cached.head().equals(head) || !cached.base().equals(base.asString())
+                || cached.mergeMode() != mergeMode) {
+            cached = new CachedBlames(base.asString(), String.valueOf(head), mergeMode, new ConcurrentHashMap<>());
+            if (head != null) blameCache.put(repoPath, cached);
+        }
+        List<String> authors = cached.lineAuthorsByPath().get(relativePath);
+        if (authors == null) {
+            authors = GitUtil.readLineAuthors(repo, base, relativePath, mergeMode);
+            cached.lineAuthorsByPath().put(relativePath, authors);
+        }
+        return authors;
     }
 
     private static void addRelativePath(com.intellij.openapi.vcs.changes.ContentRevision revision, String rootPrefix,

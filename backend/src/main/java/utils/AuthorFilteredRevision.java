@@ -6,14 +6,11 @@ import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.changes.ContentRevision;
 import com.intellij.openapi.vcs.history.VcsRevisionNumber;
-import git4idea.GitRevisionNumber;
-import git4idea.repo.GitRepository;
 import implementation.gutter.Range;
 import implementation.gutter.RangesBuilder;
 import model.AuthorFilter;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import settings.GitScopeSettings;
 import system.Defs;
 
 import java.util.ArrayList;
@@ -34,26 +31,42 @@ import java.util.function.Predicate;
 public final class AuthorFilteredRevision implements ContentRevision {
     private static final Logger LOG = Defs.getLogger(AuthorFilteredRevision.class);
 
+    /** Reads the per-line authors of the file at HEAD (see {@link GitUtil#readLineAuthors}). */
+    @FunctionalInterface
+    public interface LineAuthors {
+        @NotNull List<String> read() throws VcsException;
+    }
+
     private final ContentRevision base;
     private final ContentRevision head;
-    private final GitRepository repository;
-    private final GitRevisionNumber baseRevision;
     private final String relativePath;
     private final AuthorFilter filter;
-    private final GitScopeSettings.AuthorMergeMode mergeMode;
+    private final LineAuthors lineAuthors;
     private volatile String content;
 
     public AuthorFilteredRevision(@NotNull ContentRevision base, @NotNull ContentRevision head,
-                                  @NotNull GitRepository repository, @NotNull GitRevisionNumber baseRevision,
                                   @NotNull String relativePath, @NotNull AuthorFilter filter,
-                                  @NotNull GitScopeSettings.AuthorMergeMode mergeMode) {
+                                  @NotNull LineAuthors lineAuthors) {
         this.base = base;
         this.head = head;
-        this.repository = repository;
-        this.baseRevision = baseRevision;
         this.relativePath = relativePath;
         this.filter = filter;
-        this.mergeMode = mergeMode;
+        this.lineAuthors = lineAuthors;
+    }
+
+    /**
+     * Whether the filter hides every hunk, so the file no longer differs from HEAD. Reads (and keeps)
+     * the narrowed content; false when it cannot be read.
+     */
+    public boolean hidesEverything() {
+        try {
+            String narrowed = getContent();
+            String headContent = head.getContent();
+            return narrowed != null && headContent != null
+                    && narrowed.equals(StringUtil.convertLineSeparators(headContent));
+        } catch (VcsException e) {
+            return false;
+        }
     }
 
     /** Cache key of the filter this revision applies, so cached diffs rebuild when it changes. */
@@ -70,9 +83,8 @@ public final class AuthorFilteredRevision implements ContentRevision {
         try {
             String headContent = head.getContent();
             if (headContent == null) return baseContent;
-            List<String> lineAuthors = GitUtil.readLineAuthors(repository, baseRevision, relativePath, mergeMode);
             result = filter(StringUtil.convertLineSeparators(baseContent), StringUtil.convertLineSeparators(headContent),
-                    lineAuthors, filter);
+                    lineAuthors.read(), filter);
         } catch (VcsException | RuntimeException e) {
             if (e instanceof com.intellij.openapi.progress.ProcessCanceledException pce) throw pce;
             LOG.warn("Author filter could not narrow the diff of " + relativePath + ", showing all of it: "
