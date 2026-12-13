@@ -19,6 +19,7 @@ import git4idea.GitReference;
 import git4idea.GitRevisionNumber;
 import git4idea.actions.GitCompareWithRefAction;
 import git4idea.repo.GitRepository;
+import model.AuthorFilter;
 import model.TargetBranchMap;
 import org.jetbrains.annotations.NotNull;
 import service.GitService;
@@ -91,7 +92,8 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
      * cancelled {@code Task} used to — silently lost that work (e.g. the file-colors refresh
      * after a tab switch).
      */
-    public void collectChangesWithCallback(TargetBranchMap targetBranchByRepo, Consumer<ChangesResult> callBack, boolean checkFs) {
+    public void collectChangesWithCallback(TargetBranchMap targetBranchByRepo, AuthorFilter authorFilter,
+                                           Consumer<ChangesResult> callBack, boolean checkFs) {
         // Capture the current project reference to ensure consistency
         final Project currentProject = this.project;
         final GitService currentGitService = this.git;
@@ -146,7 +148,8 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
                         String branchToCompare = getBranchToCompare(targetBranchByRepo, repo, repositories.size());
 
                         // Use repo path + target branch as cache key to ensure different branches don't share cache
-                        String cacheKey = repo.getRoot().getPath() + "|" + branchToCompare;
+                        String cacheKey = repo.getRoot().getPath() + "|" + branchToCompare
+                                + "|" + AuthorFilter.cacheKey(authorFilter);
 
                         RepoChangesResult repoResult;
 
@@ -157,7 +160,7 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
                             LOG.debug("Collection " + gen + ": cache hit for " + cacheKey);
                         } else {
                             // Fetch fresh changes
-                            repoResult = doCollectChanges(currentProject, repo, branchToCompare);
+                            repoResult = doCollectChanges(currentProject, repo, branchToCompare, authorFilter);
 
                             // Cache the complete result (but don't cache error states)
                             if (!(repoResult.mergedChanges() instanceof ErrorStateList)) {
@@ -387,7 +390,64 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
      */
     public record RepoChangesResult(Collection<Change> mergedChanges, Collection<Change> scopeChanges, Collection<Change> localChanges) {}
 
-    public RepoChangesResult doCollectChanges(Project project, GitRepository repo, String scopeRef) {
+    /**
+     * Resolves the revision a scope diffs HEAD against: the merge base for a range scope
+     * ("main...HEAD"), otherwise the ref itself.
+     *
+     * @return the base revision, or null when the scope cannot be resolved in {@code repo}
+     */
+    public static GitRevisionNumber resolveScopeBase(GitRepository repo, String scopeRef) {
+        if (ScopeRefRange.isRange(scopeRef)) {
+            /* A range scope ("main..HEAD") asks for everything on HEAD since it diverged from the
+             * selected ref, so the base is their merge base. An unsupported range yields no ref
+             * and falls through to ERROR_STATE rather than being misread as a different diff. */
+            String selectedRef = ScopeRefRange.selectedRef(scopeRef);
+            return selectedRef == null ? null : GitUtil.resolveMergeBase(repo, selectedRef);
+        }
+
+        // First try to find matching branch or tag (skip for relative refs like HEAD~1)
+        GitReference gitReference = repo.getBranches().findBranchByName(scopeRef);
+        if (gitReference == null && !scopeRef.contains("~") && !scopeRef.contains("^")) {
+            // ... try a tag
+            gitReference = PlatformApiReflection.findTagByName(repo, scopeRef);
+        }
+
+        if (gitReference == null) {
+            // Finally resort to try a generic reference (HEAD~2, <hash>, ...)
+            return GitUtil.resolveGitReference(repo, scopeRef);
+        }
+        return new GitRevisionNumber(gitReference.getFullName());
+    }
+
+    /**
+     * Keeps the scope changes whose file was touched by the commits the author filter selects.
+     * The diff of a kept file is still the full net diff, including other authors' edits in it.
+     */
+    private static Collection<Change> filterByAuthor(GitRepository repo, GitRevisionNumber base,
+                                                     Collection<Change> scopeChanges, AuthorFilter filter)
+            throws VcsException {
+        GitUtil.AuthorActivity activity = GitUtil.readAuthorActivity(repo, base);
+        Set<String> keep = GitUtil.filterPaths(activity, filter.emails(), filter.exclude());
+        String rootPrefix = repo.getRoot().getPath() + "/";
+        Collection<Change> filtered = new ArrayList<>();
+        for (Change change : scopeChanges) {
+            if (touches(change.getBeforeRevision(), rootPrefix, keep)
+                    || touches(change.getAfterRevision(), rootPrefix, keep)) {
+                filtered.add(change);
+            }
+        }
+        return filtered;
+    }
+
+    private static boolean touches(com.intellij.openapi.vcs.changes.ContentRevision revision, String rootPrefix,
+                                   Set<String> relativePaths) {
+        if (revision == null) return false;
+        String path = revision.getFile().getPath();
+        return path.startsWith(rootPrefix) && relativePaths.contains(path.substring(rootPrefix.length()));
+    }
+
+    public RepoChangesResult doCollectChanges(Project project, GitRepository repo, String scopeRef,
+                                              AuthorFilter authorFilter) {
         VirtualFile file = repo.getRoot();
         Collection<Change> scopeChanges;
         Collection<Change> mergedChanges;
@@ -417,36 +477,15 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
             }
 
             // Diff Changes - these are the pure scope changes
-            GitRevisionNumber revisionNumber;
-            if (ScopeRefRange.isRange(scopeRef)) {
-                /* A range scope ("main..HEAD") asks for everything on HEAD since it diverged from the
-                 * selected ref, so the base is their merge base. An unsupported range yields no ref
-                 * and falls through to ERROR_STATE rather than being misread as a different diff. */
-                String selectedRef = ScopeRefRange.selectedRef(scopeRef);
-                revisionNumber = selectedRef == null ? null : GitUtil.resolveMergeBase(repo, selectedRef);
-            } else {
-                GitReference gitReference;
-
-                // First try to find matching branch or tag (skip for relative refs like HEAD~1)
-                gitReference = repo.getBranches().findBranchByName(scopeRef);
-                if (gitReference == null && !scopeRef.contains("~") && !scopeRef.contains("^")) {
-                    // ... try a tag
-                    gitReference = PlatformApiReflection.findTagByName(repo, scopeRef);
-                }
-
-                if (gitReference == null) {
-                    // Finally resort to try a generic reference (HEAD~2, <hash>, ...)
-                    revisionNumber = GitUtil.resolveGitReference(repo, scopeRef);
-                }
-                else {
-                    revisionNumber = new GitRevisionNumber(gitReference.getFullName());
-                }
-            }
+            GitRevisionNumber revisionNumber = resolveScopeBase(repo, scopeRef);
 
             if (revisionNumber != null) {
                 /* Diff a single base tree against HEAD. Range scopes pass their merge base, which makes
                  * the result the net pull-request diff instead of a union of every commit's changes. */
                 scopeChanges = GitUtil.getDiffChanges(repo, file, revisionNumber);
+                if (AuthorFilter.isActive(authorFilter)) {
+                    scopeChanges = filterByAuthor(repo, revisionNumber, scopeChanges, authorFilter);
+                }
                 LOG.debug("ChangesService - Repository: " + repoPath + ", Scope: " + scopeRef + ", base: " + revisionNumber.asString() + ", scopeChanges count: " + scopeChanges.size());
             }
             else {

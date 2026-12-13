@@ -51,6 +51,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
     private AnAction groupByAction;
     private AnAction showUntrackedFilesAction;
     private AnAction showDeletedFilesAction;
+    private AnAction authorFilterAction;
     private AnAction showInProjectAction;
     private AnAction rollbackAction;
     private AnAction createPatchAction;
@@ -68,6 +69,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
                     (ActionGroup) ActionManager.getInstance().getAction(ChangesTree.GROUP_BY_ACTION_GROUP));
             showUntrackedFilesAction = new VcsTreeActions.ShowUntrackedFilesAction();
             showDeletedFilesAction = new VcsTreeActions.ShowDeletedFilesAction();
+            authorFilterAction = new toolwindow.AuthorFilterAction();
             showInProjectAction = new VcsTreeActions.ShowInProjectAction();
             rollbackAction = new VcsTreeActions.RollbackAction();
             createPatchAction = new VcsTreeActions.CreatePatchAction();
@@ -173,6 +175,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         // Right: presentation-changing toggles, right-aligned (see VcsTreeActions.RightAlignedGroup
         // / RightAlignedToolbarAction) so they sit apart from the action icons above.
         actions.add(groupByAction);
+        actions.add(authorFilterAction);
         actions.add(showDeletedFilesAction);
         actions.add(showUntrackedFilesAction);
         return actions;

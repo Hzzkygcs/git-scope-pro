@@ -319,6 +319,8 @@ public class ViewService implements Disposable {
                 myModel.setCustomTabName(customTabName);
             }
 
+            myModel.setAuthorFilter(myModelBase.getAuthorFilter());
+
             collection.add(myModel);
         });
 
@@ -352,6 +354,8 @@ public class ViewService implements Disposable {
             if (customTabName != null && !customTabName.isEmpty()) {
                 myModelBase.setCustomTabName(customTabName);
             }
+
+            myModelBase.setAuthorFilter(myModel.getAuthorFilter());
 
             modelData.add(myModelBase);
         });
@@ -637,6 +641,14 @@ public class ViewService implements Disposable {
                        GitScopeFileStatusProvider sees the correct scope */
                     collectChanges(model, true).thenRun(this::refreshFileColors);
                 }
+                case authorFilter -> {
+                    // Only this tab's scope changes; other tabs keep their own filter.
+                    save();
+                    if (model.isActive()) {
+                        incrementUpdate();
+                        collectChanges(model, false).thenRun(this::refreshFileColors);
+                    }
+                }
                 case tabName -> {
                     if (!isProcessingTabRename) {
                         String customName = model.getCustomTabName();
@@ -763,7 +775,7 @@ public class ViewService implements Disposable {
         // serialize collection behind a single-threaded executor
         final DisposalToken token = this.disposalToken;
         changesExecutor.execute(() -> {
-            changesService.collectChangesWithCallback(finalTargetBranchMap, result -> {
+            changesService.collectChangesWithCallback(finalTargetBranchMap, model.getAuthorFilter(), result -> {
                 if (result == null) {
                     /* Superseded or cancelled by a newer collection, which owns the model now.
                        Complete the future anyway so chained UI work (e.g. the file-colors refresh

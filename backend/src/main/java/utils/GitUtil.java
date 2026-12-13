@@ -20,8 +20,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import system.Defs;
 
-import java.util.Collection;
-import java.util.Collections;
+import java.util.*;
 
 import static com.intellij.openapi.vcs.history.VcsDiffUtil.createChangesWithCurrentContentForFile;
 
@@ -141,6 +140,78 @@ public class GitUtil {
             // Re-throw other VcsExceptions
             throw e;
         }
+    }
+
+
+    /** An author as reported by {@code git log}: the email is the stable key, the name is for display. */
+    public record Author(String email, String name) {}
+
+    /** Files touched per author email, plus the display name seen for each email. */
+    public record AuthorActivity(Map<String, String> names, Map<String, Set<String>> filesByEmail) {}
+
+    private static final char HEADER_MARK = '\u0001';
+    private static final char NAME_MARK = '\u0002';
+
+    /**
+     * Reads who changed what between {@code base} and HEAD (merge commits excluded).
+     * Renames are not detected, so a rename lists both its old and new path.
+     */
+    @NotNull
+    public static AuthorActivity readAuthorActivity(@NotNull GitRepository repository,
+                                                    @NotNull GitRevisionNumber base) throws VcsException {
+        GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.LOG);
+        handler.addParameters("--no-merges", "--no-renames", "-z", "--name-only",
+                              "--format=%x01%ae%x02%an", base.asString() + "..HEAD");
+        return parseAuthorActivity(Git.getInstance().runCommand(handler).getOutputOrThrow());
+    }
+
+    /** Parses the {@code git log -z --name-only --format=%x01%ae%x02%an} output read by {@link #readAuthorActivity}. */
+    @NotNull
+    public static AuthorActivity parseAuthorActivity(@NotNull String output) {
+        Map<String, String> names = new LinkedHashMap<>();
+        Map<String, Set<String>> files = new HashMap<>();
+        Set<String> current = null;
+        for (String raw : output.split("\u0000")) {
+            // Each commit's header is followed by a newline before its first path.
+            String token = raw.replaceFirst("^\\n+", "");
+            if (token.isEmpty()) continue;
+            int mark = token.indexOf(HEADER_MARK);
+            if (mark >= 0) {
+                int nameMark = token.indexOf(NAME_MARK);
+                String email = token.substring(mark + 1, nameMark).toLowerCase(Locale.ROOT);
+                names.putIfAbsent(email, token.substring(nameMark + 1));
+                current = files.computeIfAbsent(email, k -> new HashSet<>());
+                continue;
+            }
+            if (current != null) current.add(token);
+        }
+        return new AuthorActivity(names, files);
+    }
+
+    /** Lists the authors of commits between {@code base} and HEAD. */
+    @NotNull
+    public static List<Author> listAuthors(@NotNull GitRepository repository,
+                                           @NotNull GitRevisionNumber base) throws VcsException {
+        List<Author> authors = new ArrayList<>();
+        readAuthorActivity(repository, base).names().forEach((email, name) -> authors.add(new Author(email, name)));
+        authors.sort(Comparator.comparing(a -> a.name().toLowerCase(Locale.ROOT)));
+        return authors;
+    }
+
+    /**
+     * Returns the paths whose diff should stay visible for {@code filter}: with "include", files
+     * touched by a selected author; with "exclude", files touched by anyone but the selected authors.
+     */
+    @NotNull
+    public static Set<String> filterPaths(@NotNull AuthorActivity activity, @NotNull Collection<String> selectedEmails,
+                                          boolean exclude) {
+        Set<String> selected = new HashSet<>();
+        selectedEmails.forEach(e -> selected.add(e.toLowerCase(Locale.ROOT)));
+        Set<String> result = new HashSet<>();
+        activity.filesByEmail().forEach((email, paths) -> {
+            if (selected.contains(email) != exclude) result.addAll(paths);
+        });
+        return result;
     }
 
 }

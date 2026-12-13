@@ -25,6 +25,7 @@ public class MyModel extends MyModelBase {
     private Map<String, Change> localChangesMap; // Cached map of local changes by file path
     private boolean isActive;
     private String customTabName; // Added field for custom tab name
+    private AuthorFilter authorFilter;
 
     public MyModel(boolean isHeadTab) {
         this.isHeadTab = isHeadTab;
@@ -99,6 +100,17 @@ public class MyModel extends MyModelBase {
     public void setCustomTabName(String customTabName) {
         this.customTabName = customTabName;
         notifyListeners(field.tabName);
+    }
+
+    @Override
+    public AuthorFilter getAuthorFilter() {
+        return authorFilter;
+    }
+
+    @Override
+    public void setAuthorFilter(AuthorFilter filter) {
+        this.authorFilter = AuthorFilter.isActive(filter) ? filter : null;
+        notifyListeners(field.authorFilter);
     }
 
     public Collection<Change> getChanges() {
@@ -225,7 +237,8 @@ public class MyModel extends MyModelBase {
         changes,
         active,
         targetBranch,
-        tabName
+        tabName,
+        authorFilter
     }
 
     // Helper: fetch the first non-empty branch value from the map (branchMapValue contains only one key anyway)
