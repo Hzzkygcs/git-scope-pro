@@ -27,6 +27,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import service.GitService;
 import service.ViewService;
+import settings.GitScopeSettings;
 import system.Defs;
 import utils.GitUtil;
 
@@ -159,8 +160,10 @@ public class AuthorFilterAction extends DumbAwareAction implements RightAlignedT
             JPanel modes = new JPanel(new GridLayout(0, 1));
             modes.add(focus);
             modes.add(hide);
-            JLabel note = new JLabel("Applies to this tab only. A shown file keeps its full diff. "
-                                     + "Select no author to show every change.");
+            JLabel note = new JLabel("<html>Applies to this tab only. A shown file keeps its full diff. "
+                                     + "Select no author to show every change.<br>Merge commits: "
+                                     + GitScopeSettings.getInstance().getAuthorMergeMode()
+                                     + " (Settings | Git Scope).</html>");
             note.setForeground(JBUI.CurrentTheme.ContextHelp.FOREGROUND);
             JPanel north = new JPanel(new BorderLayout());
             north.add(modes, BorderLayout.CENTER);

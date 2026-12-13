@@ -18,6 +18,7 @@ import git4idea.history.GitHistoryUtils;
 import git4idea.repo.GitRepository;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import settings.GitScopeSettings;
 import system.Defs;
 
 import java.util.*;
@@ -158,19 +159,24 @@ public class GitUtil {
     private static final char NAME_MARK = '\u0002';
 
     /**
-     * Reads who changed what between {@code base} and HEAD (merge commits excluded).
-     * Renames are not detected, so a rename lists both its old and new path.
+     * Reads who changed what between {@code base} and HEAD, crediting merge commits as
+     * {@code mergeMode} says. Renames are not detected, so a rename lists both its old and new path.
      */
     @NotNull
     public static AuthorActivity readAuthorActivity(@NotNull GitRepository repository,
-                                                    @NotNull GitRevisionNumber base) throws VcsException {
+                                                    @NotNull GitRevisionNumber base,
+                                                    @NotNull GitScopeSettings.AuthorMergeMode mergeMode)
+            throws VcsException {
         GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.LOG);
-        handler.addParameters("--no-merges", "--no-renames", "-z", "--name-only",
+        handler.addParameters(mergeMode.gitLogOption(), "--no-renames", "-z", "--name-only",
                               "--format=%x01%ae%x02%an", base.asString() + "..HEAD");
         return parseAuthorActivity(Git.getInstance().runCommand(handler).getOutputOrThrow());
     }
 
-    /** Parses the {@code git log -z --name-only --format=%x01%ae%x02%an} output read by {@link #readAuthorActivity}. */
+    /**
+     * Parses the {@code git log -z --name-only --format=%x01%ae%x02%an} output read by
+     * {@link #readAuthorActivity}. A merge commit that credits nothing is a header without paths.
+     */
     @NotNull
     public static AuthorActivity parseAuthorActivity(@NotNull String output) {
         Map<String, String> names = new LinkedHashMap<>();

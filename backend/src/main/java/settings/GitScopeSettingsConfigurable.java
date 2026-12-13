@@ -44,13 +44,15 @@ public class GitScopeSettingsConfigurable implements Configurable {
             || settingsComponent.isShowUntrackedFiles() != settings.isShowUntrackedFiles()
             || settingsComponent.isShowDeletedFiles() != settings.isShowDeletedFiles()
             || settingsComponent.isClickOpensDiff() != settings.isClickOpensDiff()
-            || settingsComponent.isNavigationSkipsHiddenFiles() != settings.isNavigationSkipsHiddenFiles();
+            || settingsComponent.isNavigationSkipsHiddenFiles() != settings.isNavigationSkipsHiddenFiles()
+            || settingsComponent.getAuthorMergeMode() != settings.getAuthorMergeMode();
     }
 
     @Override
     public void apply() throws ConfigurationException {
         GitScopeSettings settings = GitScopeSettings.getInstance();
         boolean tabColorsChanged = settingsComponent.isScopeFileColors() != settings.isScopeFileColors();
+        boolean authorMergeModeChanged = settingsComponent.getAuthorMergeMode() != settings.getAuthorMergeMode();
         boolean gutterChanged = settingsComponent.isSeparateGutterRendering() != settings.isSeparateGutterRendering()
             || settingsComponent.isFadeGutterMarkers() != settings.isFadeGutterMarkers()
             || settingsComponent.getGutterMarkerOpacity() != settings.getGutterMarkerOpacity();
@@ -65,6 +67,7 @@ public class GitScopeSettingsConfigurable implements Configurable {
         settings.setShowDeletedFiles(settingsComponent.isShowDeletedFiles());
         settings.setClickOpensDiff(settingsComponent.isClickOpensDiff());
         settings.setNavigationSkipsHiddenFiles(settingsComponent.isNavigationSkipsHiddenFiles());
+        settings.setAuthorMergeMode(settingsComponent.getAuthorMergeMode());
 
         if (tabColorsChanged) {
             for (var project : ProjectManager.getInstance().getOpenProjects()) {
@@ -72,6 +75,19 @@ public class GitScopeSettingsConfigurable implements Configurable {
                     ViewService viewService = project.getService(ViewService.class);
                     if (viewService != null && !viewService.isDisposed()) {
                         viewService.refreshFileColors();
+                    }
+                }
+            }
+        }
+
+        if (authorMergeModeChanged) {
+            /* Author-filtered tabs credit files differently now; a filesystem-checking collection
+             * drops their cached results, and the author activity cache is keyed by the mode. */
+            for (var project : ProjectManager.getInstance().getOpenProjects()) {
+                if (!project.isDisposed()) {
+                    ViewService viewService = project.getService(ViewService.class);
+                    if (viewService != null && !viewService.isDisposed()) {
+                        viewService.collectChanges(true);
                     }
                 }
             }
@@ -98,6 +114,7 @@ public class GitScopeSettingsConfigurable implements Configurable {
         settingsComponent.setShowDeletedFiles(settings.isShowDeletedFiles());
         settingsComponent.setClickOpensDiff(settings.isClickOpensDiff());
         settingsComponent.setNavigationSkipsHiddenFiles(settings.isNavigationSkipsHiddenFiles());
+        settingsComponent.setAuthorMergeMode(settings.getAuthorMergeMode());
     }
 
     @Override

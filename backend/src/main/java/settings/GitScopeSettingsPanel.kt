@@ -4,6 +4,7 @@ import com.intellij.application.options.colors.ColorAndFontOptions
 import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.Messages
 import com.intellij.ui.components.JBCheckBox
@@ -28,6 +29,7 @@ class GitScopeSettingsPanel {
     private lateinit var showDeletedFilesCheckBox: JBCheckBox
     private lateinit var navigationSkipsHiddenFilesCheckBox: JBCheckBox
     private lateinit var clickOpensDiffCheckBox: JBCheckBox
+    private lateinit var authorMergeModeComboBox: ComboBox<GitScopeSettings.AuthorMergeMode>
     private lateinit var clearReviewedButton: JButton
     private lateinit var reviewedStatsLabel: JLabel
 
@@ -87,6 +89,17 @@ class GitScopeSettingsPanel {
             row {
                 clickOpensDiffCheckBox = checkBox("Open diff when clicking a file in the Git Scope tree")
                     .comment("Opening the file itself then needs the \"Open File from Git Scope\" action: assign a shortcut in Settings | Keymap")
+                    .component
+            }
+        }
+        group("Author Filter") {
+            row("Merge commits:") {
+                authorMergeModeComboBox = comboBox(GitScopeSettings.AuthorMergeMode.values().toList())
+                    .comment(
+                        "Which files a merge commit counts as changed by whoever made the merge.<br>" +
+                            "Conflict resolutions: only files the merge changed compared with every parent.<br>" +
+                            "First-parent: also every file the merge brought in from the other branch."
+                    )
                     .component
             }
         }
@@ -159,6 +172,10 @@ class GitScopeSettingsPanel {
     var isClickOpensDiff: Boolean
         get() = clickOpensDiffCheckBox.isSelected
         set(value) { clickOpensDiffCheckBox.isSelected = value }
+
+    var authorMergeMode: GitScopeSettings.AuthorMergeMode
+        get() = authorMergeModeComboBox.item ?: GitScopeSettings.AuthorMergeMode.CONFLICT_RESOLUTIONS
+        set(value) { authorMergeModeComboBox.item = value }
 
     var isNavigationSkipsHiddenFiles: Boolean
         get() = navigationSkipsHiddenFilesCheckBox.isSelected

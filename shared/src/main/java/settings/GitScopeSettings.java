@@ -74,6 +74,40 @@ public class GitScopeSettings implements PersistentStateComponent<GitScopeSettin
      */
     public boolean clickOpensDiff = false;
 
+    /** How the author filter credits files changed by merge commits. */
+    public enum AuthorMergeMode {
+        /** Merge commits credit nothing; only regular commits count. */
+        IGNORE("Ignore merge commits", "--no-merges"),
+        /** A merge credits the files it changed relative to every parent: conflict resolutions and edits made in the merge. */
+        CONFLICT_RESOLUTIONS("Credit conflict resolutions and edits made in the merge", "-c"),
+        /** A merge credits everything it brought into the branch, i.e. its diff against the first parent. */
+        FIRST_PARENT("Credit everything the merge brought in (first-parent diff)", "--diff-merges=first-parent");
+
+        private final String label;
+        private final String gitLogOption;
+
+        AuthorMergeMode(String label, String gitLogOption) {
+            this.label = label;
+            this.gitLogOption = gitLogOption;
+        }
+
+        /** The {@code git log} option that makes merge commits list the files this mode credits. */
+        public String gitLogOption() {
+            return gitLogOption;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    /**
+     * How merge commits count towards the author filter. Default: credit the merger with conflict
+     * resolutions and edits made in the merge, but not with what the merge brought in.
+     */
+    public AuthorMergeMode authorMergeMode = AuthorMergeMode.CONFLICT_RESOLUTIONS;
+
     public static GitScopeSettings getInstance() {
         return ApplicationManager.getApplication().getService(GitScopeSettings.class);
     }
@@ -144,6 +178,15 @@ public class GitScopeSettings implements PersistentStateComponent<GitScopeSettin
 
     public void setClickOpensDiff(boolean clickOpensDiff) {
         this.clickOpensDiff = clickOpensDiff;
+    }
+
+    @NotNull
+    public AuthorMergeMode getAuthorMergeMode() {
+        return authorMergeMode == null ? AuthorMergeMode.CONFLICT_RESOLUTIONS : authorMergeMode;
+    }
+
+    public void setAuthorMergeMode(AuthorMergeMode authorMergeMode) {
+        this.authorMergeMode = authorMergeMode;
     }
 
     public boolean isNavigationSkipsHiddenFiles() {

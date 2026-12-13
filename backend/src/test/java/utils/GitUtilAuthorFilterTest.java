@@ -78,6 +78,20 @@ public class GitUtilAuthorFilterTest {
     }
 
     @Test
+    public void parsesCombinedMergeOutput() {
+        /* Real "git log -c" output: a merge header is followed by an empty token instead of a
+         * newline, and a merge that only took one side of each file lists no paths at all. */
+        String log = String.join("\u0000",
+                "\u0001bob@x\u0002Bob", "", "conflict.txt", "evil.txt",
+                "\u0001carol@x\u0002Carol", "",
+                "\u0001alice@x\u0002Alice", "\nconflict.txt", "");
+        GitUtil.AuthorActivity activity = GitUtil.parseAuthorActivity(log);
+        assertEquals(Set.of("bob@x", "alice@x"), activity.authorsByPath().get("conflict.txt"));
+        assertEquals(Set.of("bob@x"), activity.authorsByPath().get("evil.txt"));
+        assertEquals(List.of("bob@x", "carol@x", "alice@x"), List.copyOf(activity.names().keySet()));
+    }
+
+    @Test
     public void emptyLogYieldsNoAuthors() {
         assertEquals(0, GitUtil.parseAuthorActivity("").names().size());
     }

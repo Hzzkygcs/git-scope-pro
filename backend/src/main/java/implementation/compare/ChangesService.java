@@ -23,6 +23,7 @@ import model.AuthorFilter;
 import model.TargetBranchMap;
 import org.jetbrains.annotations.NotNull;
 import service.GitService;
+import settings.GitScopeSettings;
 import state.State;
 import system.Defs;
 import utils.PlatformApiReflection;
@@ -84,7 +85,8 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
     private final Map<String, RepoChangesResult> changesCache = new ConcurrentHashMap<>();
 
     /** Author activity of the last base..HEAD range read per repository path. */
-    private record CachedActivity(String base, String head, GitUtil.AuthorActivity activity) {}
+    private record CachedActivity(String base, String head, GitScopeSettings.AuthorMergeMode mergeMode,
+                                  GitUtil.AuthorActivity activity) {}
 
     /**
      * Kept apart from {@link #changesCache}, which every filesystem-checking refresh clears: the
@@ -438,18 +440,20 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
 
     /**
      * Returns who changed what between {@code base} and HEAD in {@code repo}, reusing the last read
-     * while neither commit has moved.
+     * while neither commit nor the merge-commit setting has changed.
      */
     public GitUtil.AuthorActivity authorActivity(GitRepository repo, GitRevisionNumber base) throws VcsException {
         String repoPath = repo.getRoot().getPath();
         String head = repo.getCurrentRevision();
+        GitScopeSettings.AuthorMergeMode mergeMode = GitScopeSettings.getInstance().getAuthorMergeMode();
         CachedActivity cached = activityCache.get(repoPath);
-        if (cached != null && head != null && cached.head().equals(head) && cached.base().equals(base.asString())) {
+        if (cached != null && head != null && cached.head().equals(head) && cached.base().equals(base.asString())
+                && cached.mergeMode() == mergeMode) {
             return cached.activity();
         }
-        GitUtil.AuthorActivity activity = GitUtil.readAuthorActivity(repo, base);
+        GitUtil.AuthorActivity activity = GitUtil.readAuthorActivity(repo, base, mergeMode);
         if (head != null) {
-            activityCache.put(repoPath, new CachedActivity(base.asString(), head, activity));
+            activityCache.put(repoPath, new CachedActivity(base.asString(), head, mergeMode, activity));
         }
         return activity;
     }
