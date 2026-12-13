@@ -221,15 +221,93 @@ public class GitUtil {
      */
     public static boolean keepsChange(@NotNull AuthorActivity activity, @NotNull Collection<String> selectedEmails,
                                       boolean exclude, @NotNull Collection<String> paths) {
-        Set<String> selected = new HashSet<>();
-        selectedEmails.forEach(e -> selected.add(e.toLowerCase(Locale.ROOT)));
         Set<String> authors = new HashSet<>();
         paths.forEach(path -> authors.addAll(activity.authorsByPath().getOrDefault(path, Set.of())));
+        return keepsAuthors(authors, selectedEmails, exclude);
+    }
 
+    /**
+     * The author filter rule for one changed file or hunk, given the authors responsible for it.
+     * Focus mode keeps it when a selected author is among them; exclude mode hides it only when
+     * every one of them is selected, so a change nobody in the range is responsible for stays.
+     */
+    public static boolean keepsAuthors(@NotNull Collection<String> authors, @NotNull Collection<String> selectedEmails,
+                                       boolean exclude) {
+        Set<String> selected = new HashSet<>();
+        selectedEmails.forEach(e -> selected.add(e.toLowerCase(Locale.ROOT)));
         if (!exclude) {
             return authors.stream().anyMatch(selected::contains);
         }
         return authors.isEmpty() || !selected.containsAll(authors);
+    }
+
+    /**
+     * Reads the author of each line of {@code relativePath} at HEAD, blaming only the commits in
+     * {@code base..HEAD}: index {@code i} is line {@code i + 1}'s author email (lower case), or null
+     * for a line older than the range or written by a merge commit the merge mode does not credit.
+     */
+    @NotNull
+    public static List<String> readLineAuthors(@NotNull GitRepository repository, @NotNull GitRevisionNumber base,
+                                               @NotNull String relativePath,
+                                               @NotNull GitScopeSettings.AuthorMergeMode mergeMode)
+            throws VcsException {
+        GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.BLAME);
+        handler.setSilent(true);
+        handler.addParameters("--porcelain");
+        if (mergeMode == GitScopeSettings.AuthorMergeMode.FIRST_PARENT) {
+            // What a merge brought in is blamed on the merge itself, as the first-parent log credits it.
+            handler.addParameters("--first-parent");
+        }
+        handler.addParameters(base.asString() + "..HEAD");
+        handler.endOptions();
+        handler.addParameters(relativePath);
+        String output = Git.getInstance().runCommand(handler).getOutputOrThrow();
+
+        Set<String> uncredited = Set.of();
+        if (mergeMode == GitScopeSettings.AuthorMergeMode.IGNORE) {
+            GitLineHandler merges = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.REV_LIST);
+            merges.setSilent(true);
+            merges.addParameters("--merges", base.asString() + "..HEAD");
+            uncredited = new HashSet<>(Git.getInstance().runCommand(merges).getOutputOrThrow().lines().toList());
+        }
+        return parseLineAuthors(output, uncredited);
+    }
+
+    /**
+     * Parses {@code git blame --porcelain} output into per-line author emails (see
+     * {@link #readLineAuthors}). Boundary commits and {@code uncreditedCommits} give null.
+     */
+    @NotNull
+    public static List<String> parseLineAuthors(@NotNull String output, @NotNull Set<String> uncreditedCommits) {
+        Map<String, String> emailByCommit = new HashMap<>();
+        Set<String> boundaries = new HashSet<>();
+        List<String> authors = new ArrayList<>();
+        String commit = null;
+        int finalLine = 0;
+        for (String line : output.split("\n", -1)) {
+            if (line.startsWith("\t")) {
+                // The line's content ends its entry.
+                String email = boundaries.contains(commit) || uncreditedCommits.contains(commit)
+                        ? null : emailByCommit.get(commit);
+                while (authors.size() < finalLine) authors.add(null);
+                authors.set(finalLine - 1, email);
+                continue;
+            }
+            if (line.startsWith("author-mail ")) {
+                String mail = line.substring("author-mail ".length()).trim();
+                if (mail.startsWith("<") && mail.endsWith(">")) mail = mail.substring(1, mail.length() - 1);
+                emailByCommit.put(commit, mail.toLowerCase(Locale.ROOT));
+            } else if (line.equals("boundary")) {
+                boundaries.add(commit);
+            } else {
+                String[] header = line.split(" ");
+                if (header.length >= 3 && header[0].length() >= 40 && header[0].matches("[0-9a-f]+")) {
+                    commit = header[0];
+                    finalLine = Integer.parseInt(header[2]);
+                }
+            }
+        }
+        return authors;
     }
 
 }

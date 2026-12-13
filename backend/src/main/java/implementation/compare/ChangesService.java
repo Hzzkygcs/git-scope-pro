@@ -459,8 +459,9 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
     }
 
     /**
-     * Keeps the scope changes the author filter selects (see {@link GitUtil#keepsChange}).
-     * The diff of a kept file is still the full net diff, including other authors' edits in it.
+     * Keeps the scope changes the author filter selects (see {@link GitUtil#keepsChange}), and
+     * narrows the base of each kept file to the hunks the filter keeps (see
+     * {@link utils.AuthorFilteredRevision}), so its diff and gutter leave out the other hunks.
      */
     private Collection<Change> filterByAuthor(GitRepository repo, GitRevisionNumber base,
                                               Collection<Change> scopeChanges, AuthorFilter filter)
@@ -473,10 +474,23 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
             addRelativePath(change.getBeforeRevision(), rootPrefix, paths);
             addRelativePath(change.getAfterRevision(), rootPrefix, paths);
             if (GitUtil.keepsChange(activity, filter.emails(), filter.exclude(), paths)) {
-                filtered.add(change);
+                filtered.add(narrowToAuthors(repo, base, change, rootPrefix, filter));
             }
         }
         return filtered;
+    }
+
+    /** Replaces a modified text file's base with one that only differs from HEAD in the kept hunks. */
+    private static Change narrowToAuthors(GitRepository repo, GitRevisionNumber base, Change change,
+                                          String rootPrefix, AuthorFilter filter) {
+        var before = change.getBeforeRevision();
+        var after = change.getAfterRevision();
+        if (before == null || after == null || after instanceof CurrentContentRevision) return change;
+        String path = after.getFile().getPath();
+        if (!path.startsWith(rootPrefix) || after.getFile().getFileType().isBinary()) return change;
+        var narrowed = new utils.AuthorFilteredRevision(before, after, repo, base,
+                path.substring(rootPrefix.length()), filter, GitScopeSettings.getInstance().getAuthorMergeMode());
+        return new Change(narrowed, after, change.getFileStatus());
     }
 
     private static void addRelativePath(com.intellij.openapi.vcs.changes.ContentRevision revision, String rootPrefix,

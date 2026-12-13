@@ -1,0 +1,133 @@
+package utils;
+
+import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.openapi.vcs.FilePath;
+import com.intellij.openapi.vcs.VcsException;
+import com.intellij.openapi.vcs.changes.ContentRevision;
+import com.intellij.openapi.vcs.history.VcsRevisionNumber;
+import git4idea.GitRevisionNumber;
+import git4idea.repo.GitRepository;
+import implementation.gutter.Range;
+import implementation.gutter.RangesBuilder;
+import model.AuthorFilter;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import settings.GitScopeSettings;
+import system.Defs;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * Scope base revision of a file under an author filter: the base content with the hunks the filter
+ * hides already applied, so diffing it against HEAD or the working tree shows only the kept hunks.
+ * The diff, the gutter and change navigation all read the base through this revision.
+ *
+ * <p>A hunk's authors are the blamed authors of its HEAD lines (commits in base..HEAD only) and it
+ * is kept by the same rule as whole files ({@link GitUtil#keepsAuthors}). Pure deletions have no
+ * HEAD lines to blame and are always kept. On any failure the plain base content is used.
+ */
+public final class AuthorFilteredRevision implements ContentRevision {
+    private static final Logger LOG = Defs.getLogger(AuthorFilteredRevision.class);
+
+    private final ContentRevision base;
+    private final ContentRevision head;
+    private final GitRepository repository;
+    private final GitRevisionNumber baseRevision;
+    private final String relativePath;
+    private final AuthorFilter filter;
+    private final GitScopeSettings.AuthorMergeMode mergeMode;
+    private volatile String content;
+
+    public AuthorFilteredRevision(@NotNull ContentRevision base, @NotNull ContentRevision head,
+                                  @NotNull GitRepository repository, @NotNull GitRevisionNumber baseRevision,
+                                  @NotNull String relativePath, @NotNull AuthorFilter filter,
+                                  @NotNull GitScopeSettings.AuthorMergeMode mergeMode) {
+        this.base = base;
+        this.head = head;
+        this.repository = repository;
+        this.baseRevision = baseRevision;
+        this.relativePath = relativePath;
+        this.filter = filter;
+        this.mergeMode = mergeMode;
+    }
+
+    /** Cache key of the filter this revision applies, so cached diffs rebuild when it changes. */
+    public @NotNull String filterKey() {
+        return AuthorFilter.cacheKey(filter);
+    }
+
+    @Override
+    public @Nullable String getContent() throws VcsException {
+        String result = content;
+        if (result != null) return result;
+        String baseContent = base.getContent();
+        if (baseContent == null) return null;
+        try {
+            String headContent = head.getContent();
+            if (headContent == null) return baseContent;
+            List<String> lineAuthors = GitUtil.readLineAuthors(repository, baseRevision, relativePath, mergeMode);
+            result = filter(StringUtil.convertLineSeparators(baseContent), StringUtil.convertLineSeparators(headContent),
+                    lineAuthors, filter);
+        } catch (VcsException | RuntimeException e) {
+            if (e instanceof com.intellij.openapi.progress.ProcessCanceledException pce) throw pce;
+            LOG.warn("Author filter could not narrow the diff of " + relativePath + ", showing all of it: "
+                    + e.getMessage());
+            result = baseContent;
+        }
+        content = result;
+        return result;
+    }
+
+    /** Base content with the hunks of {@code base -> head} that {@code filter} hides already applied. */
+    static @NotNull String filter(@NotNull String base, @NotNull String head, @NotNull List<String> lineAuthors,
+                                  @NotNull AuthorFilter filter) {
+        List<Range> ranges = RangesBuilder.INSTANCE.createRanges(head, base);
+        return applyHidden(base, head, ranges, range -> {
+            if (!range.hasLines()) return true;
+            Set<String> authors = new HashSet<>();
+            for (int line = range.getLine1(); line < range.getLine2() && line < lineAuthors.size(); line++) {
+                String author = lineAuthors.get(line);
+                if (author != null) authors.add(author);
+            }
+            return GitUtil.keepsAuthors(authors, filter.emails(), filter.exclude());
+        });
+    }
+
+    /**
+     * Rebuilds {@code base}, replacing each range {@code keep} rejects with its {@code head} lines.
+     * Lines are split on "\n" with the trailing empty line kept, so joining restores the text exactly.
+     */
+    static @NotNull String applyHidden(@NotNull String base, @NotNull String head, @NotNull List<Range> ranges,
+                                       @NotNull Predicate<Range> keep) {
+        String[] baseLines = base.split("\n", -1);
+        String[] headLines = head.split("\n", -1);
+        List<String> result = new ArrayList<>(baseLines.length);
+        int baseLine = 0;
+        for (Range range : ranges) {
+            while (baseLine < range.getVcsLine1()) result.add(baseLines[baseLine++]);
+            if (keep.test(range)) {
+                while (baseLine < range.getVcsLine2()) result.add(baseLines[baseLine++]);
+            } else {
+                for (int line = range.getLine1(); line < range.getLine2(); line++) result.add(headLines[line]);
+                baseLine = range.getVcsLine2();
+            }
+        }
+        while (baseLine < baseLines.length) result.add(baseLines[baseLine++]);
+        return String.join("\n", result);
+    }
+
+    @Override
+    public @NotNull FilePath getFile() {
+        return base.getFile();
+    }
+
+    @Override
+    public @NotNull VcsRevisionNumber getRevisionNumber() {
+        return base.getRevisionNumber();
+    }
+}
