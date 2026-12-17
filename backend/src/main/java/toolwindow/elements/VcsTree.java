@@ -1,6 +1,9 @@
 package toolwindow.elements;
 
 import com.intellij.icons.AllIcons;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionToolbar;
+import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.changes.Change;
@@ -252,7 +255,7 @@ public class VcsTree extends JPanel {
         }
 
         if (changes == null || changes.isEmpty() || changes instanceof ChangesService.ErrorStateMarker) {
-            JLabel statusLabel = createStatusLabel(changes);
+            JComponent statusLabel = createStatusLabel(changes);
             SwingUtilities.invokeLater(() -> setComponentIfCurrent(statusLabel, sequenceNumber));
             return;
         }
@@ -326,7 +329,7 @@ public class VcsTree extends JPanel {
                     if (isCurrentSequence(sequenceNumber)) {
                         SwingUtilities.invokeLater(() -> {
                             if (!project.isDisposed() && isCurrentSequence(sequenceNumber)) {
-                                JLabel errorLabel = createErrorLabel(throwable);
+                                JComponent errorLabel = createErrorLabel(throwable);
                                 setComponent(errorLabel);
                                 currentBrowser = null;
                                 // Clear the single browser since we're showing an error
@@ -346,24 +349,38 @@ public class VcsTree extends JPanel {
         return updateSequence.get() == sequenceNumber;
     }
 
-    private JLabel createStatusLabel(Collection<Change> changes) {
+    private JComponent createStatusLabel(Collection<Change> changes) {
         if (changes == null) {
-            return new JBLabel("Collecting changes...", AllIcons.Process.Step_1, JLabel.CENTER);
+            return withToolbar(new JBLabel("Collecting changes...", AllIcons.Process.Step_1, JLabel.CENTER));
         } else if (changes instanceof ChangesService.ErrorStateMarker) {
-            return new JBLabel("Invalid git scope", AllIcons.General.Error, JLabel.CENTER);
+            return withToolbar(new JBLabel("Invalid git scope", AllIcons.General.Error, JLabel.CENTER));
         } else {
-            return new JBLabel("No changes to display", AllIcons.General.Information, JLabel.CENTER);
+            return withToolbar(new JBLabel("No changes to display", AllIcons.General.Information, JLabel.CENTER));
         }
     }
 
-    private JLabel createErrorLabel(Throwable throwable) {
+    /**
+     * Puts the label under a toolbar with the actions that do not need changes, since the changes
+     * browser and its toolbar are not shown when there is nothing to list.
+     */
+    private JComponent withToolbar(JLabel label) {
+        JPanel panel = new JPanel(new BorderLayout());
+        DefaultActionGroup actions = new DefaultActionGroup(ActionManager.getInstance().getAction("GitScope.OpenPullRequest"));
+        ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("GitScope.EmptyChanges", actions, true);
+        toolbar.setTargetComponent(panel);
+        panel.add(toolbar.getComponent(), BorderLayout.NORTH);
+        panel.add(label, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JComponent createErrorLabel(Throwable throwable) {
         String message = throwable.getMessage();
         if (throwable instanceof InterruptedException ||
                 (throwable instanceof CompletionException && throwable.getCause() instanceof InterruptedException)) {
-            return new JBLabel("No changes to display", AllIcons.General.Information, JLabel.CENTER);
+            return withToolbar(new JBLabel("No changes to display", AllIcons.General.Information, JLabel.CENTER));
         }
-        return new JBLabel("Error: " + (message != null ? message : "Unknown error"),
-                AllIcons.General.Error, JLabel.CENTER);
+        return withToolbar(new JBLabel("Error: " + (message != null ? message : "Unknown error"),
+                AllIcons.General.Error, JLabel.CENTER));
     }
 
     private void setComponentIfCurrent(Component component, long sequenceNumber) {

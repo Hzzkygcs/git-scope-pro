@@ -79,8 +79,11 @@ public final class PrCheckout extends Task.Backgroundable {
 
     private void checkout(ProgressIndicator indicator) throws IOException, VcsException {
         Location location = locate(project, link);
+        LOG.info("Opening " + link.url() + " in project " + project.getName() + ", remotes: " + describeRemotes()
+                + ", matched: " + (location == null ? "none" : location.remote().getName() + " " + location.remoteUrl()));
         if (location == null) {
-            throw new IOException("No Git repository of this project has a remote for " + link.fullName());
+            throw new IOException("No Git repository of project \"" + project.getName() + "\" has a remote for "
+                    + link.fullName() + ". Open the project that contains it. Remotes seen: " + describeRemotes());
         }
         GitRepository repo = location.repo();
 
@@ -89,6 +92,8 @@ public final class PrCheckout extends Task.Backgroundable {
         if (!pr.isOpen()) warnings.add("This pull request is " + pr.state().toLowerCase() + ", so its diff may be empty.");
         if (pr.sourceRepo() == null) throw new IOException("The repository of the source branch no longer exists");
 
+        LOG.info("Pull request " + pr.state() + ": " + pr.sourceRepo() + ":" + pr.sourceBranch() + " ("
+                + pr.headHash() + ") -> " + pr.targetBranch() + ", fork: " + pr.isFromFork());
         indicator.setText("Fetching branches");
         String targetRef = "refs/remotes/" + location.targetRef(pr);
         fetch(repo, location.remoteUrl(), location.remote().getName(), pr.targetBranch(), targetRef);
@@ -126,6 +131,7 @@ public final class PrCheckout extends Task.Backgroundable {
         GitLineHandler handler = handler(repo, GitCommand.FETCH, "--no-tags", from, "+refs/heads/" + branch + ":" + toRef);
         // Lets the IDE answer the login prompt of this address.
         handler.setUrl(url);
+        LOG.info("git " + handler.printableCommandLine());
         Git.getInstance().runCommand(handler).getOutputOrThrow();
     }
 
@@ -191,6 +197,14 @@ public final class PrCheckout extends Task.Backgroundable {
         GitLineHandler handler = new GitLineHandler(project, repo.getRoot(), command);
         handler.addParameters(parameters);
         return handler;
+    }
+
+    private String describeRemotes() {
+        List<String> urls = new ArrayList<>();
+        for (GitRepository repo : GitRepositoryManager.getInstance(project).getRepositories()) {
+            for (GitRemote remote : repo.getRemotes()) urls.addAll(remote.getUrls());
+        }
+        return urls.isEmpty() ? "none (no Git repository in this project)" : String.join(", ", urls);
     }
 
     static @Nullable Location locate(@NotNull Project project, @NotNull PrLink link) {

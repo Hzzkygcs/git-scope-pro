@@ -27,7 +27,8 @@ public class PrLinkTest {
                 "ssh://git@altssh.bitbucket.org:443/team/repo.git",
                 "https://user@bitbucket.org/Team/repo.git",
                 "https://bitbucket.org/team/repo/",
-                "git@bitbucket-work:team/repo.git"}) {
+                "git@bitbucket-work:team/repo.git",
+                "git@ssh.bitbucket.org:team/repo.git"}) {
             assertTrue(remote, PrLink.remoteMatches(remote, "team/repo"));
         }
         assertFalse(PrLink.remoteMatches("git@bitbucket.org:team/repo2.git", "team/repo"));

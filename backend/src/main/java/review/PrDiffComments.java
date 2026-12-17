@@ -37,6 +37,7 @@ import java.util.List;
  */
 final class PrDiffComments {
 
+    private static final com.intellij.openapi.diagnostic.Logger LOG = system.Defs.getLogger(PrDiffComments.class);
     static final Key<PrDiffComments> KEY = Key.create("GitScope.PrDiffComments");
     private static final int TEXT_WIDTH = 640;
 
@@ -93,6 +94,8 @@ final class PrDiffComments {
         if (pr == null) return;
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             List<Placed> placed = locate(pr, review.threads());
+            LOG.info(url + " " + change.getAfterRevision() + ": " + placed.size() + " of " + review.threads().size()
+                    + " threads placed");
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (current == update && !viewer.isDisposed()) show(placed);
             }, ModalityState.any(), project.getDisposed());

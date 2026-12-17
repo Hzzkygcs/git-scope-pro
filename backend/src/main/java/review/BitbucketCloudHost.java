@@ -7,6 +7,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.intellij.util.io.HttpRequests;
 import com.intellij.util.io.RequestBuilder;
+import com.intellij.openapi.diagnostic.Logger;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -23,6 +24,7 @@ import java.util.Map;
 /** Bitbucket Cloud REST API 2.0. */
 public final class BitbucketCloudHost implements PrHost {
 
+    private static final Logger LOG = system.Defs.getLogger(BitbucketCloudHost.class);
     private static final String API = "https://api.bitbucket.org/2.0/";
     private static final int MAX_PAGES = 100;
 
@@ -166,15 +168,25 @@ public final class BitbucketCloudHost implements PrHost {
         // Redirects are refused because they would carry the token to another address.
         return request.accept("application/json")
                 .followRedirects(false)
+                // The response is read from the raw connection, which would leave a gzip body compressed.
+                .gzip(false)
                 .throwStatusCodeException(false)
                 .tuner(connection -> connection.setRequestProperty("Authorization", authorization))
                 .connect(r -> {
                     if (body != null) r.write(body);
                     HttpURLConnection connection = (HttpURLConnection) r.getConnection();
                     int status = connection.getResponseCode();
+                    // Never the Authorization header.
+                    LOG.info(connection.getRequestMethod() + " " + connection.getURL() + " -> " + status);
                     if (status < 200 || status >= 300) throw failure(status, read(connection.getErrorStream()));
                     String text = read(connection.getInputStream());
-                    return text.isBlank() ? new JsonObject() : parse(text);
+                    if (text.isBlank()) return new JsonObject();
+                    try {
+                        return parse(text);
+                    } catch (IOException e) {
+                        LOG.info("Not a JSON object: " + connection.getContentType() + ", " + text.length() + " characters");
+                        throw e;
+                    }
                 });
     }
 
