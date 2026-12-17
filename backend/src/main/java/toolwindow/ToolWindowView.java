@@ -2,8 +2,11 @@ package toolwindow;
 
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vcs.changes.Change;
+import com.intellij.ui.OnePixelSplitter;
 import model.MyModel;
+import review.PrPanel;
 import toolwindow.elements.VcsTree;
 import java.util.Collection;
 import java.util.function.Consumer;
@@ -25,6 +28,7 @@ public class ToolWindowView implements Disposable {
     private JPanel sceneA;
     private JPanel sceneB;
     private BranchSelectView branchSelectView;
+    private PrPanel prPanel;
     private final Consumer<MyModel.field> listener = field -> render();
 
     public ToolWindowView(Project project, MyModel myModel) {
@@ -45,6 +49,11 @@ public class ToolWindowView implements Disposable {
         if (branchSelectView != null) {
             branchSelectView.dispose();
             branchSelectView = null;
+        }
+
+        if (prPanel != null) {
+            Disposer.dispose(prPanel);
+            prPanel = null;
         }
 
         // Explicitly cleanup VcsTree first (cancels futures, disposes browsers)
@@ -87,7 +96,21 @@ public class ToolWindowView implements Disposable {
         return panel;
     }
 
+    /** Puts the comments of the tab's pull request below the changed files. */
+    private void addPullRequestPanel(String url) {
+        prPanel = new PrPanel(project, url);
+        OnePixelSplitter splitter = new OnePixelSplitter(true, 0.6f);
+        sceneB.removeAll();
+        splitter.setFirstComponent(vcsTree);
+        splitter.setSecondComponent(prPanel);
+        sceneB.add(splitter);
+        sceneB.revalidate();
+    }
+
     private void render() {
+        if (prPanel == null && myModel.getPullRequestUrl() != null) {
+            addPullRequestPanel(myModel.getPullRequestUrl());
+        }
         boolean myModelIsNew = myModel.isNew();
         boolean isHeadTab = myModel.isHeadTab();
         boolean showSceneA = myModelIsNew && !isHeadTab;

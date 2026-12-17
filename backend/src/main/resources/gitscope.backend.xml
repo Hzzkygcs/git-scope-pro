@@ -42,6 +42,7 @@
 
         <projectService serviceImplementation="state.State"/>
         <projectService serviceImplementation="service.ReviewedFilesService"/>
+        <projectService serviceImplementation="review.PrReviewService"/>
         <projectService serviceImplementation="service.StatusBarService"/>
         <projectService serviceImplementation="service.GitService"/>
         <projectService serviceImplementation="service.ViewService"/>
@@ -53,6 +54,7 @@
         <projectService
                 serviceInterface="service.ToolWindowServiceInterface"
                 serviceImplementation="service.ToolWindowService"/>
+        <diff.DiffExtension implementation="review.PrDiffExtension"/>
         <vcs.fileStatusProvider implementation="implementation.fileStatus.GitScopeFileStatusProvider"/>
         <platform.rpc.backend.remoteApiProvider implementation="rpc.BackendGutterRpcProvider"/>
         <platform.rpc.backend.remoteApiProvider implementation="rpc.BackendUtilRpcProvider"/>
@@ -66,6 +68,15 @@
         <action id="listener.VcsContextMenuAction" class="listener.VcsContextMenuAction" text="Use Commit as Git Scope" icon="AllIcons.Actions.Diff">
             <add-to-group group-id="Vcs.Log.ContextMenu" anchor="after"
                           relative-to-action="Vcs.CopyRevisionNumberAction"/>
+        </action>
+
+        <action id="GitScope.OpenPullRequest" class="review.OpenPullRequestAction" text="Open Pull Request..."
+                description="Check out a pull request and review it in Git Scope">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="GitScope.AddPullRequestComment" class="review.AddPrCommentAction" text="Add Pull Request Comment..."
+                description="Comment on this line of the pull request" icon="AllIcons.General.Balloon">
+            <add-to-group group-id="Diff.EditorPopupMenu" anchor="first"/>
         </action>
 
         <!-- Tab context menu actions are registered by the frontend module for both modes; see

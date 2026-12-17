@@ -1,3 +1,10 @@
+## [Unreleased]
+
+### Added
+
+- Added reviewing Bitbucket Cloud pull requests: open one from its link, see its diff as a Git Scope tab, and read, write,
+  reply to, resolve and reopen its comments
+
 ## [2026.2.5]
 
 ### Added

@@ -12,9 +12,12 @@ import com.intellij.openapi.vcs.changes.CurrentContentRevision;
 import com.intellij.openapi.vcs.changes.actions.diff.ChangeDiffRequestProducer;
 import com.intellij.openapi.vcs.changes.ui.ChangeDiffRequestChain;
 import com.intellij.openapi.vcs.history.VcsRevisionNumber;
+import model.MyModel;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import service.ViewService;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -26,6 +29,11 @@ import java.util.Map;
  * both present exactly the same diff.
  */
 public final class ScopeDiff {
+
+    /** Web link of the pull request whose tab the diff was opened from. */
+    public static final Key<String> PR_URL = Key.create("GitScope.PullRequestUrl");
+    /** The change of the scope the diff shows. */
+    public static final Key<Change> CHANGE = Key.create("GitScope.Change");
 
     private ScopeDiff() {
     }
@@ -48,12 +56,22 @@ public final class ScopeDiff {
                 withScopeName(change.getBeforeRevision(), scopeDisplayName),
                 new CurrentContentRevision(filePath)
         );
-        return ChangeDiffRequestProducer.create(project, modifiedChange, diffContext(change));
+        return ChangeDiffRequestProducer.create(project, modifiedChange, diffContext(project, change));
     }
 
-    /** Diff request user data holding the "mark as viewed" toolbar button for {@code change}. */
-    public static @NotNull Map<Key<?>, Object> diffContext(@NotNull Change change) {
-        return Map.<Key<?>, Object>of(DiffUserDataKeys.CONTEXT_ACTIONS, List.of(new MarkViewedAndNextAction(change)));
+    /**
+     * Diff request user data: the "mark as viewed" toolbar button for {@code change} and, in a pull
+     * request tab, what its comments need.
+     */
+    public static @NotNull Map<Key<?>, Object> diffContext(@NotNull Project project, @NotNull Change change) {
+        Map<Key<?>, Object> data = new HashMap<>();
+        data.put(DiffUserDataKeys.CONTEXT_ACTIONS, List.of(new MarkViewedAndNextAction(change)));
+        MyModel model = project.getService(ViewService.class).getCurrent();
+        if (model != null && model.getPullRequestUrl() != null) {
+            data.put(PR_URL, model.getPullRequestUrl());
+            data.put(CHANGE, change);
+        }
+        return data;
     }
 
     /** Decorates a revision's displayed number with the scope name, e.g. "abc1234 (master)". */

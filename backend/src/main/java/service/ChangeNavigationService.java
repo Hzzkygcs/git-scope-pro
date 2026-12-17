@@ -186,7 +186,9 @@ public final class ChangeNavigationService {
         ViewService viewService = project.getService(ViewService.class);
         if (viewService == null) return;
         String scopeName = scopeDisplayName(viewService);
-        final String signature = changeSignature(change);
+        model.MyModel scope = viewService.getCurrent();
+        // Two tabs can share a base revision, but only a pull request's own diff shows its comments.
+        final String signature = changeSignature(change) + "|" + (scope == null ? null : scope.getPullRequestUrl());
         ApplicationManager.getApplication().invokeLater(() -> {
             if (project.isDisposed()) return;
 

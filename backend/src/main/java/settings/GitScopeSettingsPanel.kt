@@ -13,6 +13,7 @@ import com.intellij.ui.dsl.builder.labelTable
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.util.ui.update.UiNotifyConnector
+import review.PrCredentialsDialog
 import service.ReviewedFilesService
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -101,6 +102,12 @@ class GitScopeSettingsPanel {
                             "First-parent: also every file the merge brought in from the other branch."
                     )
                     .component
+            }
+        }
+        group("Pull Requests") {
+            row {
+                button("Bitbucket API Token...") { PrCredentialsDialog.askLater(null, null) {} }
+                    .comment("Used to read and write the comments of Bitbucket Cloud pull requests")
             }
         }
         group("Review") {

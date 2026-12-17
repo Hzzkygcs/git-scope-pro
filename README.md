@@ -54,6 +54,19 @@ In the "New*" tab you get a few different options to define the scope:
    affecting the scope.
 4. If the list of branches is long, it can be filtered using the search box.
 
+![](docs/icon.svg) **Pull Request Review (Bitbucket Cloud):**
+
+Use **Open Pull Request...** (Git Scope toolbar or the **Tools** menu) and paste a pull request link. Git Scope fetches the
+source and target branch, creates or fast-forwards the local ones, checks out the source branch and opens a tab with the
+pull request's diff. It asks before switching branches with uncommitted changes, and never stashes or resets anything.
+
+The comments are listed below the changed files and shown inside the diff, where you can reply, resolve and reopen them.
+To comment on a line, right-click it in the diff and choose **Add Pull Request Comment...**. Comments are posted
+immediately. Lines you changed locally cannot be commented on, as they are not part of the pull request.
+
+This needs an Atlassian API token with the `read:pullrequest:bitbucket` scope, set under **Settings → Tools → Git Scope**
+and stored in the IDE's Password Safe. Branches are fetched with your usual Git credentials.
+
 ![](docs/icon.svg) **Change Browser:**
 
 Whenever the scope selection is done, the tab will turn into a "change browser" (similar to version control) that

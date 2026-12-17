@@ -18,6 +18,7 @@ import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentManager;
 import com.intellij.util.concurrency.SequentialTaskExecutor;
+import git4idea.repo.GitRepository;
 import implementation.compare.ChangesService;
 import implementation.lineStatusTracker.MyLineStatusTrackerImpl;
 import model.Debounce;
@@ -312,6 +313,7 @@ public class ViewService implements Disposable {
                 return;
             }
             myModel.setTargetBranchMap(targetBranchMap);
+            myModel.setPullRequestUrl(myModelBase.getPullRequestUrl());
 
             // Load the custom tab name
             String customTabName = myModelBase.getCustomTabName();
@@ -348,6 +350,7 @@ public class ViewService implements Disposable {
 
             MyModelBase myModelBase = new MyModelBase();
             myModelBase.setTargetBranchMap(targetBranchMap);
+            myModelBase.setPullRequestUrl(myModel.getPullRequestUrl());
 
             // Save the custom tab name
             String customTabName = myModel.getCustomTabName();
@@ -535,6 +538,29 @@ public class ViewService implements Disposable {
                 }, ModalityState.any(), __ -> token.disposed);
             }
         });
+    }
+
+    /**
+     * Opens the tab of a pull request, or brings an open one up to date. EDT only.
+     *
+     * @param scopeRef scope to compare with, see {@link utils.ScopeRefRange}
+     */
+    public void openPullRequestTab(GitRepository repo, String url, String tabName, String scopeRef) {
+        MyModel model = collection.stream().filter(m -> url.equals(m.getPullRequestUrl())).findFirst().orElse(null);
+        if (model == null) {
+            model = addTabAndModel(tabName);
+            // Before the target branch, whose change event draws and saves the tab.
+            model.setPullRequestUrl(url);
+            model.setCustomTabName(tabName);
+        } else {
+            int tabIndex = collection.indexOf(model) + 1;
+            setTabIndex(tabIndex);
+            setActiveModel();
+            toolWindowService.selectTabByIndex(tabIndex);
+        }
+        model.addTargetBranch(repo, scopeRef);
+        ToolWindow toolWindow = toolWindowService.getToolWindow();
+        if (toolWindow != null) toolWindow.activate(null);
     }
 
     private void addPlusTab() {

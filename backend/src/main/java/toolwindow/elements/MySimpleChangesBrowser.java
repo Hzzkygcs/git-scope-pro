@@ -171,6 +171,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         // Left: action icons -- parent actions (Diff) plus ours.
         List<AnAction> actions = new ArrayList<>(super.createToolbarActions());
         actions.add(selectOpenedFileAction);
+        actions.add(ActionManager.getInstance().getAction("GitScope.OpenPullRequest"));
         actions.add(Separator.getInstance());
         // Right: presentation-changing toggles, right-aligned (see VcsTreeActions.RightAlignedGroup
         // / RightAlignedToolbarAction) so they sit apart from the action icons above.
@@ -339,7 +340,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
             }
             // Deleted files have no working-tree file to compare: keep the platform diff, with our button.
             if (ChangeDiffRequestProducer.canCreate(myProject, change)) {
-                return ChangeDiffRequestProducer.create(myProject, change, utils.ScopeDiff.diffContext(change));
+                return ChangeDiffRequestProducer.create(myProject, change, utils.ScopeDiff.diffContext(myProject, change));
             }
         }
         return super.getDiffRequestProducer(userObject);

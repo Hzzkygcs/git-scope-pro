@@ -15,6 +15,17 @@ public class MyModelBase {
     /** Whether {@link #authorFilterEmails} are hidden rather than focused. */
     public boolean authorFilterExclude;
 
+    /** Web link of the pull request this tab reviews; null for other tabs. */
+    public String pullRequestUrl;
+
+    public String getPullRequestUrl() {
+        return pullRequestUrl;
+    }
+
+    public void setPullRequestUrl(String pullRequestUrl) {
+        this.pullRequestUrl = pullRequestUrl;
+    }
+
     public TargetBranchMap getTargetBranchMap() {
         return targetBranchMap;
     }
