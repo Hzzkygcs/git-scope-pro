@@ -11,6 +11,9 @@ public interface PrHost {
 
     @NotNull PullRequest loadPullRequest(@NotNull PrLink link) throws IOException;
 
+    /** Returns the full hash of a commit of the repository {@code fullName}. */
+    @NotNull String fullHash(@NotNull String fullName, @NotNull String hash) throws IOException;
+
     @NotNull List<PrThread> loadThreads(@NotNull PrLink link) throws IOException;
 
     /** Starts a thread on a line, or on the whole pull request when {@code anchor} is null. */

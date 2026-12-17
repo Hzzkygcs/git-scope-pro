@@ -8,8 +8,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vcs.VcsException;
-import git4idea.GitRevisionNumber;
-import git4idea.history.GitHistoryUtils;
 import git4idea.util.GitFileUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -168,9 +166,8 @@ public final class PrReviewService {
         try {
             String revision = pr.headHash();
             if (!newSide) {
-                GitRevisionNumber base = GitHistoryUtils.getMergeBase(project, root, location.targetRef(pr), pr.headHash());
-                if (base == null) return null;
-                revision = base.getRev();
+                revision = PrCheckout.baseCommit(location.repo(), pr);
+                if (revision == null) return null;
             }
             byte[] bytes = GitFileUtils.getFileContent(project, root, revision, path);
             return StringUtil.convertLineSeparators(new String(bytes, StandardCharsets.UTF_8));

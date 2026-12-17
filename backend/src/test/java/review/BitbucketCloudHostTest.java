@@ -53,15 +53,26 @@ public class BitbucketCloudHostTest {
 
     @Test
     public void readsBranchesAndForks() throws IOException {
-        String source = "source:{branch:{name:'feat/x'},commit:{hash:'abc123'},repository:%s}";
-        String rest = "{title:'T',state:'OPEN',destination:{branch:{name:'main'}}," + source + "}";
+        String source = "source:{branch:{name:'feat/x'},commit:{hash:'abc1234'},repository:%s}";
+        String rest = "{title:'T',state:'OPEN',destination:{branch:{name:'main'},commit:{hash:'def5678'}},merge_commit:null," + source + "}";
         PullRequest same = BitbucketCloudHost.parsePullRequest(LINK, json(rest.formatted("{full_name:'team/repo'}")));
         assertEquals("feat/x", same.sourceBranch());
         assertEquals("main", same.targetBranch());
-        assertEquals("abc123", same.headHash());
+        assertEquals("abc1234", same.headHash());
+        assertEquals("def5678", same.targetHash());
+        assertNull(same.mergeHash());
         assertFalse(same.isFromFork());
         assertTrue(BitbucketCloudHost.parsePullRequest(LINK, json(rest.formatted("{full_name:'me/repo'}"))).isFromFork());
         assertNull(BitbucketCloudHost.parsePullRequest(LINK, json(rest.formatted("null"))).sourceRepo());
+    }
+
+    @Test
+    public void refusesCommitsThatAreNoHashes() {
+        for (String hash : new String[]{"'--upload-pack=x'", "null", "'HEAD'"}) {
+            assertThrows(IOException.class, () -> BitbucketCloudHost.parsePullRequest(LINK,
+                    json("{source:{branch:{name:'a'},commit:{hash:" + hash + "}},"
+                            + "destination:{branch:{name:'b'},commit:{hash:'def5678'}}}")));
+        }
     }
 
     @Test

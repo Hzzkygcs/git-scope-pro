@@ -57,8 +57,10 @@ In the "New*" tab you get a few different options to define the scope:
 ![](docs/icon.svg) **Pull Request Review (Bitbucket Cloud):**
 
 Use **Open Pull Request...** (Git Scope toolbar or the **Tools** menu) and paste a pull request link. Git Scope fetches the
-source and target branch, creates or fast-forwards the local ones, checks out the source branch and opens a tab with the
-pull request's diff. It asks before switching branches with uncommitted changes, and never stashes or resets anything.
+pull request's commits, checks out its last one and opens a tab with its diff. It uses the exact commits the pull request
+refers to, so the diff stays right when its branches have moved on, and for merged pull requests too. Your local branches
+are not touched: you are on a detached `HEAD` while reviewing, so create a branch before committing, and switch back to
+your own branch when done. It asks before checking out with uncommitted changes, and never stashes or resets anything.
 
 The comments are listed below the changed files and shown inside the diff, where you can reply, resolve and reopen them.
 To comment on a line, right-click it in the diff and choose **Add Pull Request Comment...**. Comments are posted

@@ -15,6 +15,7 @@ import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vfs.VfsUtil;
 import git4idea.commands.Git;
 import git4idea.commands.GitCommand;
+import git4idea.commands.GitCommandResult;
 import git4idea.commands.GitLineHandler;
 import git4idea.repo.GitRemote;
 import git4idea.repo.GitRepository;
@@ -30,10 +31,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Opens a pull request: fetches its two branches, brings the local ones up to date, checks out the
- * source branch and opens a Git Scope tab comparing it with the target branch.
+ * Opens a pull request: fetches its commits, checks out its last one (detached) and opens a Git Scope
+ * tab comparing it with the commit it started from. Working on commits instead of branches keeps the
+ * diff the pull request's own, however far its branches have moved on since.
  *
- * <p>Never stashes, resets or force-updates: local branches are only fast-forwarded.
+ * <p>Local branches are never touched and nothing is stashed.
  */
 public final class PrCheckout extends Task.Backgroundable {
 
@@ -42,14 +44,12 @@ public final class PrCheckout extends Task.Backgroundable {
 
     /** A repository of the project with its remote that a pull request belongs to. */
     record Location(GitRepository repo, GitRemote remote, String remoteUrl) {
-        String targetRef(PullRequest pr) {
-            return remote.getName() + "/" + pr.targetBranch();
-        }
     }
 
     private final Project project;
     private final PrLink link;
     private final List<String> warnings = new ArrayList<>();
+    private @Nullable String lastFetchError;
 
     private PrCheckout(Project project, PrLink link) {
         super(project, "Opening pull request #" + link.id(), true);
@@ -89,37 +89,27 @@ public final class PrCheckout extends Task.Backgroundable {
 
         indicator.setText("Reading pull request");
         PullRequest pr = new BitbucketCloudHost().loadPullRequest(link);
-        if (!pr.isOpen()) warnings.add("This pull request is " + pr.state().toLowerCase() + ", so its diff may be empty.");
-        if (pr.sourceRepo() == null) throw new IOException("The repository of the source branch no longer exists");
-
         LOG.info("Pull request " + pr.state() + ": " + pr.sourceRepo() + ":" + pr.sourceBranch() + " ("
-                + pr.headHash() + ") -> " + pr.targetBranch() + ", fork: " + pr.isFromFork());
-        indicator.setText("Fetching branches");
-        String targetRef = "refs/remotes/" + location.targetRef(pr);
-        fetch(repo, location.remoteUrl(), location.remote().getName(), pr.targetBranch(), targetRef);
+                + pr.headHash() + ") -> " + pr.targetBranch() + " (" + pr.targetHash() + "), merged as "
+                + pr.mergeHash() + ", fork: " + pr.isFromFork());
 
-        String localSource;
-        String sourceRef;
-        if (pr.isFromFork()) {
-            String forkUrl = PrLink.siblingRemote(location.remoteUrl(), pr.sourceRepo());
-            if (forkUrl == null) throw new IOException("Cannot derive the address of the fork " + pr.sourceRepo());
-            // Prefixed, so a fork's "main" does not move the local main.
-            localSource = "pr/" + link.id() + "/" + pr.sourceBranch();
-            sourceRef = "refs/git-scope/pr/" + link.id();
-            fetch(repo, forkUrl, forkUrl, pr.sourceBranch(), sourceRef);
-        } else {
-            localSource = pr.sourceBranch();
-            sourceRef = "refs/remotes/" + location.remote().getName() + "/" + pr.sourceBranch();
-            fetch(repo, location.remoteUrl(), location.remote().getName(), pr.sourceBranch(), sourceRef);
+        indicator.setText("Fetching commits");
+        String head = fetchCommits(location, pr);
+        String base = baseCommit(repo, pr);
+        if (base == null) throw new IOException("The two sides of this pull request have no common commit");
+        if (base.equals(head)) {
+            warnings.add("The target branch already contains this pull request, so its diff is empty.");
         }
+        // Nothing else may refer to these commits once the branches are gone, and git would drop them.
+        String pin = "refs/git-scope/pull/" + link.id();
+        git(repo, GitCommand.UPDATE_REF, pin + "/head", head);
+        git(repo, GitCommand.UPDATE_REF, pin + "/base", base);
 
-        updateTarget(repo, pr.targetBranch(), targetRef);
-        indicator.setText("Checking out " + localSource);
-        checkoutSource(repo, localSource, sourceRef, !pr.isFromFork());
+        indicator.setText("Checking out " + pr.headHash());
+        checkoutCommit(repo, head);
 
         ApplicationManager.getApplication().invokeLater(() -> {
-            project.getService(ViewService.class)
-                    .openPullRequestTab(repo, link.url(), "PR #" + link.id(), location.targetRef(pr) + "..HEAD");
+            project.getService(ViewService.class).openPullRequestTab(repo, link.url(), "PR #" + link.id(), base);
             project.getService(PrReviewService.class).refresh(link.url());
         }, project.getDisposed());
         if (!warnings.isEmpty()) {
@@ -127,46 +117,95 @@ public final class PrCheckout extends Task.Backgroundable {
         }
     }
 
-    private void fetch(GitRepository repo, String url, String from, String branch, String toRef) throws VcsException {
-        GitLineHandler handler = handler(repo, GitCommand.FETCH, "--no-tags", from, "+refs/heads/" + branch + ":" + toRef);
+    /**
+     * Makes the commits of both sides available and returns the full hash of the head. Branches are
+     * fetched first because any server allows that; commits no branch leads to anymore (deleted or
+     * force-pushed) are then asked for by hash.
+     */
+    private String fetchCommits(Location location, PullRequest pr) throws IOException, VcsException {
+        GitRepository repo = location.repo();
+        String remote = location.remote().getName();
+        if (resolve(repo, pr.targetHash()) == null || pr.mergeHash() != null && resolve(repo, pr.mergeHash()) == null) {
+            tryFetch(repo, location.remoteUrl(), remote, "refs/heads/" + pr.targetBranch());
+        }
+        fetchByHash(location, remote, location.remoteUrl(), link.fullName(), pr.targetHash());
+
+        // The address of a deleted fork is unknown; its commits may still be in the target repository.
+        String forkUrl = pr.isFromFork() && pr.sourceRepo() != null
+                ? PrLink.siblingRemote(location.remoteUrl(), pr.sourceRepo()) : null;
+        String url = forkUrl == null ? location.remoteUrl() : forkUrl;
+        String from = forkUrl == null ? remote : forkUrl;
+        if (resolve(repo, pr.headHash()) == null && (forkUrl != null || !pr.isFromFork())) {
+            tryFetch(repo, url, from, "refs/heads/" + pr.sourceBranch());
+        }
+        return fetchByHash(location, from, url, forkUrl == null ? link.fullName() : pr.sourceRepo(), pr.headHash());
+    }
+
+    private String fetchByHash(Location location, String from, String url, String fullName, String hash)
+            throws IOException, VcsException {
+        String commit = resolve(location.repo(), hash);
+        if (commit != null) return commit;
+        // Servers only accept full hashes.
+        tryFetch(location.repo(), url, from, new BitbucketCloudHost().fullHash(fullName, hash));
+        commit = resolve(location.repo(), hash);
+        if (commit == null) {
+            throw new VcsException("Commit " + hash + " could not be fetched"
+                    + (lastFetchError == null ? "" : ": " + lastFetchError));
+        }
+        return commit;
+    }
+
+    /** Fetches without creating a local ref. A failure only matters if the commit is still missing afterwards. */
+    private void tryFetch(GitRepository repo, String url, String from, String what) {
+        GitLineHandler handler = handler(repo, GitCommand.FETCH, "--no-tags", from, what);
         // Lets the IDE answer the login prompt of this address.
         handler.setUrl(url);
-        LOG.info("git " + handler.printableCommandLine());
-        Git.getInstance().runCommand(handler).getOutputOrThrow();
+        LOG.info(handler.printableCommandLine());
+        GitCommandResult result = Git.getInstance().runCommand(handler);
+        lastFetchError = result.success() ? null : result.getErrorOutputAsJoinedString();
+        if (lastFetchError != null) LOG.info("Fetch failed: " + lastFetchError);
     }
 
-    /** Creates the local target branch or fast-forwards it; a diverged one is left alone. */
-    private void updateTarget(GitRepository repo, String branch, String remoteRef) throws VcsException {
-        if (!exists(repo, "refs/heads/" + branch)) {
-            git(repo, GitCommand.BRANCH, "--track", branch, remoteRef);
-            return;
-        }
-        // Without "+" git only fast-forwards, and it refuses to move a branch that is checked out.
-        var result = Git.getInstance().runCommand(handler(repo, GitCommand.FETCH, "--no-tags", ".", remoteRef + ":refs/heads/" + branch));
-        if (!result.success()) {
-            warnings.add("Local branch " + branch + " was not updated (checked out or diverged). "
-                    + "The diff uses the fetched remote branch instead.");
-        }
+    /**
+     * Returns the commit the pull request's changes start from, or null when its commits are not
+     * available. Runs git: not for the EDT.
+     */
+    static @Nullable String baseCommit(@NotNull GitRepository repo, @NotNull PullRequest pr) {
+        String base = mergeBase(repo, pr.targetHash(), pr.headHash());
+        if (base == null || pr.mergeHash() == null || !base.equals(resolve(repo, pr.headHash()))) return base;
+        // The target commit was read after the merge: look from right before it.
+        String beforeMerge = mergeBase(repo, pr.mergeHash() + "^1", pr.headHash());
+        return beforeMerge == null ? base : beforeMerge;
     }
 
-    private void checkoutSource(GitRepository repo, String branch, String ref, boolean track) throws VcsException {
-        boolean exists = exists(repo, "refs/heads/" + branch);
-        boolean current = branch.equals(git(repo, GitCommand.REV_PARSE, "--abbrev-ref", "HEAD").trim());
-        String head = git(repo, GitCommand.REV_PARSE, "HEAD").trim();
-        if (current && head.equals(git(repo, GitCommand.REV_PARSE, ref).trim())) return;
+    private static @Nullable String mergeBase(GitRepository repo, String one, String other) {
+        return output(repo, GitCommand.MERGE_BASE, one, other);
+    }
 
-        confirmLocalChanges(repo, branch);
+    /** Full hash of a commit, or null when the repository does not have it. */
+    private static @Nullable String resolve(GitRepository repo, String hash) {
+        return output(repo, GitCommand.REV_PARSE, "--verify", "--quiet", hash + "^{commit}");
+    }
+
+    private static @Nullable String output(GitRepository repo, GitCommand command, String... parameters) {
+        GitLineHandler handler = handler(repo, command, parameters);
+        handler.setSilent(true);
+        GitCommandResult result = Git.getInstance().runCommand(handler);
+        String output = result.getOutputAsJoinedString().trim();
+        return result.success() && !output.isEmpty() ? output : null;
+    }
+
+    private void checkoutCommit(GitRepository repo, String commit) throws VcsException {
+        if (commit.equals(resolve(repo, "HEAD"))) return;
+        // Commits made on a detached HEAD are on no branch, and switching away would lose them.
+        if (output(repo, GitCommand.REV_LIST, "--max-count=1", "HEAD", "--not", "--branches", "--tags", "--remotes",
+                "--glob=refs/git-scope") != null) {
+            throw new VcsException("You have commits that are on no branch. Create a branch for them first, "
+                    + "or they would be lost.");
+        }
+        confirmLocalChanges(repo, "commit " + commit.substring(0, 12));
         try (AccessToken ignored = DvcsUtil.workingTreeChangeStarted(project, "Check Out Pull Request")) {
-            if (!exists) {
-                git(repo, GitCommand.CHECKOUT, "-b", branch, track ? "--track" : "--no-track", ref);
-                return;
-            }
-            if (!current) git(repo, GitCommand.CHECKOUT, branch, "--");
-            var result = Git.getInstance().runCommand(handler(repo, GitCommand.MERGE, "--ff-only", ref));
-            if (!result.success()) {
-                warnings.add("Local branch " + branch + " could not be fast-forwarded to the pull request: "
-                        + result.getErrorOutputAsJoinedString());
-            }
+            git(repo, GitCommand.CHECKOUT, "--detach", commit);
         } finally {
             repo.update();
             VfsUtil.markDirtyAndRefresh(true, true, false, repo.getRoot());
@@ -174,27 +213,23 @@ public final class PrCheckout extends Task.Backgroundable {
     }
 
     /** Asks before switching branches with uncommitted changes; cancels the task when declined. */
-    private void confirmLocalChanges(GitRepository repo, String branch) throws VcsException {
+    private void confirmLocalChanges(GitRepository repo, String destination) throws VcsException {
         if (git(repo, GitCommand.STATUS, "--porcelain", "--untracked-files=no").isBlank()) return;
         boolean[] proceed = {false};
         ApplicationManager.getApplication().invokeAndWait(() -> proceed[0] = Messages.showYesNoDialog(project,
                 "You have uncommitted changes. Commit or stash them first to review the pull request on its own.\n\n"
-                        + "If you continue, Git carries the changes over to " + branch
+                        + "If you continue, Git carries the changes over to " + destination
                         + " and stops when they would be overwritten. Nothing is stashed.",
                 "Uncommitted Changes", "Check Out Anyway", "Cancel", Messages.getWarningIcon()) == Messages.YES);
         if (!proceed[0]) throw new ProcessCanceledException();
-    }
-
-    private boolean exists(GitRepository repo, String ref) {
-        return Git.getInstance().runCommand(handler(repo, GitCommand.REV_PARSE, "--verify", "--quiet", ref)).success();
     }
 
     private String git(GitRepository repo, GitCommand command, String... parameters) throws VcsException {
         return Git.getInstance().runCommand(handler(repo, command, parameters)).getOutputOrThrow();
     }
 
-    private GitLineHandler handler(GitRepository repo, GitCommand command, String... parameters) {
-        GitLineHandler handler = new GitLineHandler(project, repo.getRoot(), command);
+    private static GitLineHandler handler(GitRepository repo, GitCommand command, String... parameters) {
+        GitLineHandler handler = new GitLineHandler(repo.getProject(), repo.getRoot(), command);
         handler.addParameters(parameters);
         return handler;
     }

@@ -41,6 +41,12 @@ public final class BitbucketCloudHost implements PrHost {
     }
 
     @Override
+    public @NotNull String fullHash(@NotNull String fullName, @NotNull String hash) throws IOException {
+        JsonObject commit = call(HttpRequests.request(API + "repositories/" + fullName + "/commit/" + hash), null);
+        return requireHash(string(commit, "hash"));
+    }
+
+    @Override
     public @NotNull List<PrThread> loadThreads(@NotNull PrLink link) throws IOException {
         List<JsonObject> comments = new ArrayList<>();
         String next = api(link) + "/comments?pagelen=100";
@@ -101,13 +107,25 @@ public final class BitbucketCloudHost implements PrHost {
     static @NotNull PullRequest parsePullRequest(@NotNull PrLink link, @NotNull JsonObject json) throws IOException {
         JsonObject source = object(json, "source");
         String sourceBranch = string(object(source, "branch"), "name");
-        String targetBranch = string(object(object(json, "destination"), "branch"), "name");
-        String headHash = string(object(source, "commit"), "hash");
-        if (sourceBranch == null || targetBranch == null || headHash == null) {
+        JsonObject target = object(json, "destination");
+        String targetBranch = string(object(target, "branch"), "name");
+        String mergeHash = string(object(json, "merge_commit"), "hash");
+        if (sourceBranch == null || targetBranch == null) {
             throw new IOException("Bitbucket did not report the branches of this pull request");
         }
         return new PullRequest(link, orElse(string(json, "title"), ""), orElse(string(json, "state"), ""),
-                string(object(source, "repository"), "full_name"), sourceBranch, targetBranch, headHash);
+                string(object(source, "repository"), "full_name"), sourceBranch, targetBranch,
+                requireHash(string(object(source, "commit"), "hash")),
+                requireHash(string(object(target, "commit"), "hash")),
+                mergeHash == null ? null : requireHash(mergeHash));
+    }
+
+    /** Hashes end up on git command lines, so nothing else may pass for one. */
+    private static String requireHash(@Nullable String hash) throws IOException {
+        if (hash == null || !hash.matches("[0-9a-f]{7,64}")) {
+            throw new IOException("Bitbucket did not report the commits of this pull request");
+        }
+        return hash;
     }
 
     /** Groups comments into threads, in the order they were started. Threads without any text left are dropped. */
