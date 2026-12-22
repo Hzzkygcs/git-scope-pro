@@ -144,6 +144,46 @@ public class GitUtil {
     }
 
 
+    /**
+     * Repository-relative paths of the text files whose changes between {@code base} and HEAD are
+     * whitespace only: {@code git diff --numstat} counts changed lines for them, {@code -w} none.
+     * Mode-only changes and binary files are never included.
+     */
+    @NotNull
+    public static Set<String> readWhitespaceOnlyPaths(@NotNull GitRepository repository,
+                                                      @NotNull GitRevisionNumber base) throws VcsException {
+        Set<String> paths = changedLinePaths(numstat(repository, base, false));
+        paths.removeAll(changedLinePaths(numstat(repository, base, true)));
+        return paths;
+    }
+
+    private static String numstat(GitRepository repository, GitRevisionNumber base, boolean ignoreWhitespace)
+            throws VcsException {
+        GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.DIFF);
+        handler.setSilent(true);
+        handler.addParameters("--numstat", "--no-renames", "-z");
+        if (ignoreWhitespace) handler.addParameters("--ignore-all-space");
+        handler.addParameters(base.asString(), "HEAD");
+        handler.endOptions();
+        return Git.getInstance().runCommand(handler).getOutputOrThrow();
+    }
+
+    /**
+     * Paths with added or deleted lines in {@code git diff --numstat --no-renames -z} output
+     * ({@code added\tdeleted\tpath\0} per file; binary files count as "-").
+     */
+    @NotNull
+    static Set<String> changedLinePaths(@NotNull String numstat) {
+        Set<String> paths = new HashSet<>();
+        for (String entry : numstat.split("\0")) {
+            String[] fields = entry.stripLeading().split("\t", 3);
+            if (fields.length < 3) continue;
+            boolean binary = fields[0].equals("-") || fields[1].equals("-");
+            if (binary || !fields[0].equals("0") || !fields[1].equals("0")) paths.add(fields[2]);
+        }
+        return paths;
+    }
+
     /** An author as reported by {@code git log}: the email is the stable key, the name is for display. */
     public record Author(String email, String name) {}
 

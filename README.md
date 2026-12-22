@@ -88,6 +88,12 @@ Deleted Files**, **Show Untracked Files**) are right-aligned:
 be changed under **Settings → Tools → Git Scope** (see **Settings** below); once a project has been opened, it keeps
 its own toggle state independent of that default.
 
+**Ignore Whitespace Changes** is a per-project toggle, off by default, that leaves out scope changes that only touch
+whitespace within lines, like `git diff -w`. Files with nothing else changed drop out of the list, and in the other
+files such changes leave the diff, the gutter markers and change navigation. A change that also edits text is shown
+whole, and added or removed blank lines still count as changes. It only applies to the scope's commits; uncommitted
+changes are shown as the IDE shows them.
+
 Right click on any file will present a number of actions:
 
 ![](docs/context_menu.png)

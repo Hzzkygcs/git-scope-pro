@@ -4,6 +4,8 @@
 
 - Added reviewing Bitbucket Cloud pull requests: open one from its link, see its diff as a Git Scope tab, and read, write,
   reply to, resolve and reopen its comments
+- Added an **Ignore Whitespace Changes** toggle to the Git Scope window that hides files and changes that only touch
+  whitespace, in the change list, diffs, gutter markers and change navigation
 
 ## [2026.2.5]
 

@@ -249,8 +249,13 @@ public final class ChangeNavigationService {
     private static String changeSignature(Change change) {
         var before = change.getBeforeRevision();
         if (before == null) return "none";
-        // An author-filtered base differs per filter, so a filter change rebuilds the diff too.
-        String filter = before instanceof utils.AuthorFilteredRevision narrowed ? "|" + narrowed.filterKey() : "";
+        // A narrowed base differs per filter, so a filter change rebuilds the diff too.
+        String filter = "";
+        if (before instanceof utils.WhitespaceFilteredRevision whitespace) {
+            filter = "|" + utils.WhitespaceFilteredRevision.FILTER_KEY;
+            before = whitespace.getBase();
+        }
+        if (before instanceof utils.AuthorFilteredRevision narrowed) filter = "|" + narrowed.filterKey() + filter;
         try {
             return before.getRevisionNumber().asString() + filter;
         } catch (Exception e) {

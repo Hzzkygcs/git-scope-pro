@@ -325,6 +325,34 @@ public class VcsTreeActions {
         }
     }
 
+    /** Leaves out scope changes that only touch whitespace: whole files, and such hunks of other files. */
+    public static class IgnoreWhitespaceAction extends ToggleAction implements RightAlignedToolbarAction {
+        public IgnoreWhitespaceAction() {
+            super("Ignore Whitespace Changes",
+                  "Hide files and changes that only add, remove or change whitespace within lines",
+                  AllIcons.General.IndentDetected);
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+
+        @Override
+        public boolean isSelected(@NotNull AnActionEvent e) {
+            Project project = e.getProject();
+            return project != null && project.getService(State.class).getIgnoreWhitespace();
+        }
+
+        @Override
+        public void setSelected(@NotNull AnActionEvent e, boolean state) {
+            Project project = e.getProject();
+            if (project == null) return;
+            project.getService(State.class).setIgnoreWhitespace(state);
+            refreshChanges(project);
+        }
+    }
+
     private static void refreshChanges(@NotNull Project project) {
         ViewService viewService = project.getService(ViewService.class);
         if (viewService != null && !viewService.isDisposed()) {

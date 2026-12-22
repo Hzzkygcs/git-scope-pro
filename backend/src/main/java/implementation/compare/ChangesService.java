@@ -167,7 +167,7 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
 
                         // Use repo path + target branch as cache key to ensure different branches don't share cache
                         String cacheKey = repo.getRoot().getPath() + "|" + branchToCompare
-                                + "|" + AuthorFilter.cacheKey(authorFilter);
+                                + "|" + AuthorFilter.cacheKey(authorFilter) + "|" + ignoresWhitespace();
 
                         RepoChangesResult repoResult;
 
@@ -537,6 +537,40 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
         return authorship;
     }
 
+    /** Whether this project's "Ignore Whitespace Changes" toggle is on. */
+    private boolean ignoresWhitespace() {
+        return project.getService(State.class).getIgnoreWhitespace();
+    }
+
+    /**
+     * Leaves out the scope changes that only touch whitespace, and narrows the base of each other
+     * modified text file so its diff and gutter leave out its whitespace-only hunks (see
+     * {@link utils.WhitespaceFilteredRevision}).
+     */
+    private Collection<Change> filterWhitespaceChanges(GitRepository repo, GitRevisionNumber base,
+                                                       Collection<Change> scopeChanges) throws VcsException {
+        Set<String> whitespaceOnly = GitUtil.readWhitespaceOnlyPaths(repo, base);
+        String rootPrefix = repo.getRoot().getPath() + "/";
+        Collection<Change> filtered = new ArrayList<>();
+        for (Change change : scopeChanges) {
+            List<String> paths = new ArrayList<>(2);
+            addRelativePath(change.getBeforeRevision(), rootPrefix, paths);
+            addRelativePath(change.getAfterRevision(), rootPrefix, paths);
+            if (!paths.isEmpty() && whitespaceOnly.containsAll(paths)) continue;
+            filtered.add(narrowToNonWhitespace(change, rootPrefix));
+        }
+        return filtered;
+    }
+
+    /** Replaces a modified text file's base with one whose whitespace-only hunks match HEAD. */
+    private static Change narrowToNonWhitespace(Change change, String rootPrefix) {
+        var before = change.getBeforeRevision();
+        var after = change.getAfterRevision();
+        if (before == null || after == null || after instanceof CurrentContentRevision) return change;
+        if (!after.getFile().getPath().startsWith(rootPrefix) || after.getFile().getFileType().isBinary()) return change;
+        return new Change(new utils.WhitespaceFilteredRevision(before, after), after, change.getFileStatus());
+    }
+
     private static void addRelativePath(com.intellij.openapi.vcs.changes.ContentRevision revision, String rootPrefix,
                                         List<String> paths) {
         if (revision == null) return;
@@ -592,6 +626,16 @@ public class ChangesService extends GitCompareWithRefAction implements Disposabl
                          * next collection retries the filter instead of serving this fallback. */
                         LOG.warn("Author filter failed for repository " + repoPath
                                 + ", showing unfiltered changes: " + e.getMessage());
+                        filterFailed = true;
+                    }
+                }
+                if (ignoresWhitespace()) {
+                    try {
+                        scopeChanges = filterWhitespaceChanges(repo, revisionNumber, scopeChanges);
+                    } catch (VcsException e) {
+                        // As with the author filter: show everything, and retry on the next collection.
+                        LOG.warn("Ignoring whitespace changes failed for repository " + repoPath
+                                + ", showing all changes: " + e.getMessage());
                         filterFailed = true;
                     }
                 }

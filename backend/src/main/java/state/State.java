@@ -52,6 +52,9 @@ public class State implements PersistentStateComponent<State> {
     public boolean reviewModeEnabled;
     public boolean hideReviewedFiles;
 
+    /** Whether scope changes that only touch whitespace are left out (Git Scope window toggle). */
+    public boolean ignoreWhitespace;
+
     public List<MyModelBase> getModelData() {
         return modelData;
     }
@@ -90,6 +93,14 @@ public class State implements PersistentStateComponent<State> {
 
     public void setReviewModeEnabled(boolean value) {
         reviewModeEnabled = value;
+    }
+
+    public boolean getIgnoreWhitespace() {
+        return ignoreWhitespace;
+    }
+
+    public void setIgnoreWhitespace(boolean value) {
+        ignoreWhitespace = value;
     }
 
     public boolean getHideReviewedFiles() {

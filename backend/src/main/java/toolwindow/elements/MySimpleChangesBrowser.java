@@ -52,6 +52,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
     private AnAction showUntrackedFilesAction;
     private AnAction showDeletedFilesAction;
     private AnAction authorFilterAction;
+    private AnAction ignoreWhitespaceAction;
     private AnAction showInProjectAction;
     private AnAction rollbackAction;
     private AnAction createPatchAction;
@@ -70,6 +71,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
             showUntrackedFilesAction = new VcsTreeActions.ShowUntrackedFilesAction();
             showDeletedFilesAction = new VcsTreeActions.ShowDeletedFilesAction();
             authorFilterAction = new toolwindow.AuthorFilterAction();
+            ignoreWhitespaceAction = new VcsTreeActions.IgnoreWhitespaceAction();
             showInProjectAction = new VcsTreeActions.ShowInProjectAction();
             rollbackAction = new VcsTreeActions.RollbackAction();
             createPatchAction = new VcsTreeActions.CreatePatchAction();
@@ -177,6 +179,7 @@ public class MySimpleChangesBrowser extends SimpleAsyncChangesBrowser {
         // / RightAlignedToolbarAction) so they sit apart from the action icons above.
         actions.add(groupByAction);
         actions.add(authorFilterAction);
+        actions.add(ignoreWhitespaceAction);
         actions.add(showDeletedFilesAction);
         actions.add(showUntrackedFilesAction);
         return actions;
