@@ -19,10 +19,17 @@ object RangesBuilder {
         return createRanges(current.immutableCharSequence, vcs.immutableCharSequence)
     }
 
-    fun createRanges(current: CharSequence, vcs: CharSequence): List<Range> {
+    fun createRanges(current: CharSequence, vcs: CharSequence): List<Range> =
+        createRanges(current, vcs, ComparisonPolicy.DEFAULT)
+
+    /** Like [createRanges], but lines that only differ in whitespace count as equal. */
+    fun createRangesIgnoringWhitespace(current: CharSequence, vcs: CharSequence): List<Range> =
+        createRanges(current, vcs, ComparisonPolicy.IGNORE_WHITESPACES)
+
+    private fun createRanges(current: CharSequence, vcs: CharSequence, policy: ComparisonPolicy): List<Range> {
         return try {
             val fragments = ComparisonManager.getInstance().compareLines(
-                vcs, current, ComparisonPolicy.DEFAULT, DumbProgressIndicator.INSTANCE
+                vcs, current, policy, DumbProgressIndicator.INSTANCE
             )
             fragments.map { fragment ->
                 Range(

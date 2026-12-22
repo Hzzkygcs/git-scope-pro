@@ -15,14 +15,13 @@ import system.Defs;
 import java.util.List;
 
 /**
- * Scope base revision of a file with its whitespace-only hunks hidden: those hunks take their HEAD
- * lines, so diffing it against HEAD or the working tree leaves them out. The diff, the gutter and
- * change navigation all read the base through this revision.
+ * Scope base revision of a file with its whitespace-only line changes hidden: each base line that
+ * a diff ignoring whitespace pairs with a HEAD line takes that HEAD line, so diffing it against HEAD
+ * or the working tree leaves it out, even next to lines that were really added or edited. The diff,
+ * the gutter and change navigation all read the base through this revision.
  *
- * <p>A hunk is whitespace-only when it has as many base lines as HEAD lines and each pair is equal
- * once all whitespace is removed, matching {@code git diff -w} (an added or removed blank line still
- * counts). Line counts are kept, so base line numbers stay valid. On any failure the plain base
- * content is used.
+ * <p>Like {@code git diff -w}, an added or removed blank line still counts. Line counts are kept, so
+ * base line numbers stay valid. On any failure the plain base content is used.
  */
 public final class WhitespaceFilteredRevision implements ContentRevision {
     private static final Logger LOG = Defs.getLogger(WhitespaceFilteredRevision.class);
@@ -64,25 +63,39 @@ public final class WhitespaceFilteredRevision implements ContentRevision {
         return base;
     }
 
-    /** {@code base} with the whitespace-only hunks of {@code base -> head} replaced by their HEAD lines. */
+    /** {@code base} with the lines that only differ from HEAD in whitespace replaced by their HEAD lines. */
     static @NotNull String filter(@NotNull String base, @NotNull String head) {
-        List<Range> ranges = RangesBuilder.INSTANCE.createRanges(head, base);
-        String[] baseLines = base.split("\n", -1);
-        String[] headLines = head.split("\n", -1);
-        return AuthorFilteredRevision.applyHidden(base, head, ranges,
-                range -> !isWhitespaceOnly(range, baseLines, headLines));
+        return alignToHead(base, head, RangesBuilder.INSTANCE.createRangesIgnoringWhitespace(head, base));
     }
 
-    /** Whether the hunk only changes whitespace within its lines. */
-    static boolean isWhitespaceOnly(@NotNull Range range, @NotNull String[] baseLines, @NotNull String[] headLines) {
-        int count = range.getLine2() - range.getLine1();
-        if (count != range.getVcsLine2() - range.getVcsLine1()) return false;
-        for (int i = 0; i < count; i++) {
-            if (!stripWhitespace(baseLines[range.getVcsLine1() + i]).equals(stripWhitespace(headLines[range.getLine1() + i]))) {
-                return false;
+    /**
+     * Rebuilds {@code base} from a whole-file diff that ignores whitespace ({@code changes}, as
+     * {@link RangesBuilder#createRangesIgnoringWhitespace} returns): lines inside a change keep their
+     * base text, and every line between changes, which pairs with a HEAD line equal but for
+     * whitespace, takes that HEAD line. Aligning the whole file, like {@code git diff -w}, also hides
+     * lines whose plain diff pairs them with the wrong lines, e.g. code moved into a new function.
+     * Returns {@code base} unchanged if the changes do not describe the two texts.
+     */
+    static @NotNull String alignToHead(@NotNull String base, @NotNull String head, @NotNull List<Range> changes) {
+        String[] result = base.split("\n", -1);
+        String[] headLines = head.split("\n", -1);
+        int baseLine = 0;
+        int headLine = 0;
+        for (int i = 0; i <= changes.size(); i++) {
+            Range change = i < changes.size() ? changes.get(i) : null;
+            int baseEnd = change == null ? result.length : change.getVcsLine1();
+            int headEnd = change == null ? headLines.length : change.getLine1();
+            if (baseEnd - baseLine != headEnd - headLine) return base;
+            for (; baseLine < baseEnd; baseLine++, headLine++) {
+                if (!stripWhitespace(result[baseLine]).equals(stripWhitespace(headLines[headLine]))) return base;
+                result[baseLine] = headLines[headLine];
+            }
+            if (change != null) {
+                baseLine = change.getVcsLine2();
+                headLine = change.getLine2();
             }
         }
-        return true;
+        return String.join("\n", result);
     }
 
     private static @NotNull String stripWhitespace(@NotNull String line) {
